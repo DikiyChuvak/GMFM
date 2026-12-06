@@ -95,6 +95,10 @@ UI.NewsLinks = {
 	about_r11_11 = { guides = { "attach", "lights", "sa_keys", "camera" }, open = {} },
 	about_r11_12 = { guides = { "sa_bones", "constraints" }, open = {} },
 	about_r11_13 = { guides = { "faq" }, open = {} },
+	about_r12_2 = { guides = { "sa_render", "camera" }, open = {} },
+	about_r12_3 = { guides = { "sa_face" }, open = {} },
+	about_r12_4 = { guides = { "posing" }, open = {} },
+	about_r12_5 = { guides = { "sa_bones" }, open = {} },
 	-- r1.0 (test): the new timeline controls
 	about_r10_2 = { guides = { "sa_keys", "sa_tween" }, open = { { "sa_timeline", page("sa_timeline") } } },
 	about_r10_3 = { guides = { "sa_elements", "diagnostics", "sa_smh" }, open = {} },

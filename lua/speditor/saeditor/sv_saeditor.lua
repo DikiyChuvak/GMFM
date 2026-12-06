@@ -153,7 +153,6 @@ end
 
 -- a snapshot of the face only (a key of a face track)
 local function captureFace(ent)
-	SPeditor.FlexRestIfUnset(ent)
 	local pos, ang = S.GetTransform(ent)
 	local st = { kind = "face", pos = Vector(pos), ang = Angle(ang), flex = {} }
 	for i = 0, ent:GetFlexNum() - 1 do
@@ -3279,7 +3278,10 @@ COMP:NetReceive("Ghost", function(ply)
 		for _, f in ipairs(frames) do
 			local ok, st = pcall(SA.StateAt, ent, tr, f)
 			if ok and st and st.kind == "prop" then
-				out.states[#out.states + 1] = { f = f, pos = st.pos, ang = st.ang, phys = st.phys, scale = st.scale }
+				-- bones: the pose of a prop_dynamic and the fingers of a ragdoll are kept by bone
+				-- manipulations, not by the physics bodies; the ghost applies them to its copy
+				out.states[#out.states + 1] = { f = f, pos = st.pos, ang = st.ang, phys = st.phys,
+					bones = st.bones, scale = st.scale }
 			end
 		end
 	end
@@ -3618,7 +3620,6 @@ end, function(ply, data, ctx)
 						-- keys made from a face that was never set (b0.2.6): its bottomed-out sliders go
 						-- to rest — lip sync of a TF2 mercenary taken from the Q menu kept them in every key
 						for _, k in pairs(tr.keys) do
-							if istable(k.st.flex) then SPeditor.FlexFixUnset(ent, k.st.flex) end
 						end
 						reorder(tr)
 						a.tracks[face and SA.FaceTrack(ent.SPeditor_UID) or ent.SPeditor_UID] = tr

@@ -1000,7 +1000,7 @@ end
 ---------------------------------------------------------------------
 -- Engine frame
 -- R.RequestEngineFrame(src, opts)  order a frame: it is shot in the NEXT game frame
--- R.FinishEngineFrame()            (PostRender) take the frame from the screen
+-- R.FinishEngineFrame()            (PostDrawEffects) take the frame from the screen
 -- R.EngineToRT(W, H, aspect)       cut a frame of the needed proportions into a W x H texture
 -- R.Engine.serial grows with every shot frame, R.Engine.info is its order.
 ---------------------------------------------------------------------
@@ -1081,8 +1081,10 @@ local function endLighting(c)
 end
 SPeditor.Hook("PreDrawHUD", "SPeditor.EngineFrame", function() endLighting(E.cur) end)
 
--- Take the shot frame from the screen. Called from PostRender (before the interface is drawn)
--- by everyone who uses the frame; a repeated call in the same frame does nothing.
+-- Take the shot frame from the screen. Called from PostDrawEffects — after the scene and the
+-- engine's effects, before the HUD and the interface (the game draws PostRender after VGUI now,
+-- and a frame taken there came out with the editor windows in it). Everyone who uses the frame
+-- calls it too; a repeated call in the same frame does nothing.
 function R.FinishEngineFrame()
 	local c = E.cur
 	if not c then return end
@@ -1105,7 +1107,21 @@ function R.FinishEngineFrame()
 	local bg = SPeditor.UI and SPeditor.UI.PAL and SPeditor.UI.PAL.BORDER
 	render.Clear(bg and bg.r or 34, bg and bg.g or 32, bg and bg.b or 33, 255, true, true)
 end
-SPeditor.Hook("PostRender", "SPeditor.EngineFrame", function() R.FinishEngineFrame() end)
+SPeditor.Hook("PostDrawEffects", "SPeditor.EngineFrame", function() R.FinishEngineFrame() end)
+-- The interface is drawn after PostRender in this build: if PostDrawEffects did not run (another
+-- addon cut it short), the frame is dropped, not taken from the screen with the windows in it.
+SPeditor.Hook("PostRender", "SPeditor.EngineFrame", function()
+	local c = E.cur
+	if not c then return end
+	E.cur = nil
+	endLighting(c)
+	if c.prev then C.hideUI, C.vpPass, C.renderViewEnt = c.prev[1], c.prev[2], c.prev[3] end
+	if c.cvBack then
+		SPeditor.Shaders.RestoreKeyed(c.cvBack)
+		c.cvBack = nil
+	end
+	R.deadFrames = (R.deadFrames or 0) + 1
+end)
 
 -- Size of the screen part from which a frame with the proportions aspect is taken
 function R.EngineCropSize(aspect)

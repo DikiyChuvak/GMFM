@@ -15,6 +15,7 @@ local cvGhosts = CreateClientConVar("gmfm_ghosts", "0", true, false, "SAeditor: 
 
 local TINT = { { 0.35, 0.6, 1 }, { 0.4, 1, 0.45 } }     -- the key before, the key after
 local ALPHA = 0.3
+local ONE = Vector(1, 1, 1)
 
 function SA.GhostsOn() return cvGhosts:GetBool() end
 function SA.ToggleGhosts() RunConsoleCommand("gmfm_ghosts", cvGhosts:GetBool() and "0" or "1") end
@@ -111,14 +112,18 @@ local function ghostModel(slot, ent)
 		local st, rel, src = g.SAState, g.SARel, g.SASource
 		if not st or not rel or not IsValid(src) then return end
 		local world = {}
+		local keyBones = g.SAKeyBones
 		for b = 0, nb - 1 do
 			local mtx
 			local w = g.SAPhys[b]
+			local keyed = keyBones and (keyBones[b] or keyBones[tostring(b)])
 			if w then
 				mtx = Matrix()
 				mtx:SetTranslation(w[1])
 				mtx:SetAngles(w[2])
-			else
+			elseif not keyed then
+				-- a bone with a key of its own (a finger, a prop's bone) is left to the ghost's
+				-- own manipulation: it is applied relative to the parent set here
 				local par = src:GetBoneParent(b)
 				if rel.local_[b] and par and par >= 0 and world[par] then
 					mtx = world[par] * rel.local_[b]
@@ -183,6 +188,16 @@ local function drawGhost(slot, ent, st)
 	end
 	g.SARel = relations(ent)
 	if not C.IsRagdoll(ent) then g.SARel = nil end
+	-- the bones of the key (a prop_dynamic's pose, a ragdoll's fingers): put on the copy, so a
+	-- ghost shows the pose at the key, not only where the object stood
+	local keyBones = istable(st.bones) and st.bones or nil
+	g.SAKeyBones = keyBones
+	for b = 0, g:GetBoneCount() - 1 do
+		local d = keyBones and (keyBones[b] or keyBones[tostring(b)])
+		g:ManipulateBonePosition(b, d and d.p or vector_origin)
+		g:ManipulateBoneAngles(b, d and d.a or angle_zero)
+		g:ManipulateBoneScale(b, d and d.s or ONE)
+	end
 	g:InvalidateBoneCache()
 	local tint = TINT[slot]
 	render.SetBlend(ALPHA)

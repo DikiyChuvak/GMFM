@@ -16,10 +16,40 @@ credited) — message me on Steam first so I can look at what you have changed. 
 Chinese translation is by [fugui9527121](https://github.com/fugui9527121) — thank you!*
 
 This repository is the **full source code** of GM:FM — the addon, its gamemode, shaders and
-tools. Release **r1.1** is the default branch and the version on the Steam Workshop; the
-previous release, **r1.0**, stays on the `r1.0` tag, and `b0.3` is the last version before the
-r1.0 line. How to use the editor is explained inside the game: **Help → How to use**
-(illustrated guides with live demonstrations).
+tools. Release **r1.2** is the default branch and the version on the Steam Workshop; r1.1 stays
+on the `r1.1` tag (r1.0 on `r1.0`, `b0.3` before it). How to use the editor is explained inside
+the game: **Help → How to use** (illustrated guides with live demonstrations).
+
+## Changes and fixes (r1.2)
+
+Release r1.2 is a hotfix for the problems reported after r1.1 and the Garry's Mod update.
+
+**The engine frame renders again**
+
+- After the update the game draws `PostRender` after VGUI, and the "engine frame" (`gmfm_render_engine 1`,
+  for Workshop shaders) was taken there: the preview and the poster showed the editor windows
+  inside the picture. The frame is now taken in `PostDrawEffects`, after the scene and the engine's
+  effects and before the HUD and the interface; a frame that could not be taken is dropped instead
+  of showing the windows.
+
+**Faces keep the model's own rest**
+
+- A spawn, a key and Reset face no longer put every flex slider at the middle. A TF2 mercenary's
+  two-sided sliders rest at the bottom of their range, and the middle bent the face; faces work
+  again, not only blink. The rest is remembered per model (`S.StoreFlexHome`), face keys leave the
+  sliders they do not hold there, and the old "unset face" clean-up no longer drops them.
+
+**Objects can be moved through everything**
+
+- While an object is dragged (a gizmo, a key, playback) it no longer collides with the world,
+  other props or the player: it passes through and gets its own collision group back a quarter of
+  a second after the last move.
+
+**Ghosts show the key's pose**
+
+- A ghost now draws the bones of its key as well: a `prop_dynamic`'s pose and a ragdoll's fingers,
+  not only where the object stood. The Bone keys and ghosts guide states when ghosts appear: the
+  selected object, keys before and after the playhead, paused, in the Motion Editor.
 
 ## Changes and fixes (r1.1)
 
