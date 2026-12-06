@@ -110,6 +110,16 @@ function S.ResendNW2(ent, delay)
 	end)
 end
 
+-- The face the model came with (engine weights 0..1). A TF2 mercenary's two-sided sliders rest
+-- at the bottom of their range, not in the middle: a reset returns to this, and a face key that
+-- leaves a slider out leaves it here, not at zero. Captured once, before any key or edit.
+function S.StoreFlexHome(ent)
+	if not IsValid(ent) or ent.SPeditor_FlexHome or (ent:GetFlexNum() or 0) <= 0 then return end
+	local home = {}
+	for i = 0, ent:GetFlexNum() - 1 do home[i] = ent:GetFlexWeight(i) end
+	ent.SPeditor_FlexHome = home
+end
+
 function S.Track(ply, ent)
 	ent.SPeditor_Owner = ply
 	ent:SetNW2Bool("SPeditor_Ent", true)
@@ -118,8 +128,8 @@ function S.Track(ply, ent)
 	S.NextUID[ply] = uid
 	S.SetUID(ent, uid)
 	table.insert(S.List(ply), ent)
-	-- a character taken from the map / the Q menu with its face never set (b0.2.6)
-	SPeditor.FlexRestIfUnset(ent)
+	-- the face the model came with: the rest of a TF2 mercenary is the bottom of its sliders
+	S.StoreFlexHome(ent)
 	-- twice: values set right after spawning (a loaded scene's names, looks, attachments) too
 	S.ResendNW2(ent, 0.1)
 	S.ResendNW2(ent, 1)
@@ -403,7 +413,27 @@ function S.RigPlace(rig, pos, ang, travel)
 	end
 end
 
+-- While an object is moved (a gizmo drag, a key, playback) its physics body would push against
+-- the world and the other objects and stop where it was dragged: a frozen prop still resolves
+-- collisions when it is put inside something. The object is put out of the collision for a
+-- quarter of a second after the last move; then its own group is put back.
+function S.KeepCollisionOff(ent)
+	if not IsValid(ent) or S.IsAux(ent) then return end
+	if ent.SPeditor_Collision == nil then ent.SPeditor_Collision = ent:GetCollisionGroup() end
+	ent.SPeditor_MoveSerial = (ent.SPeditor_MoveSerial or 0) + 1
+	local serial = ent.SPeditor_MoveSerial
+	-- COLLISION_GROUP_IN_VEHICLE collides with nothing: the object can be dragged through
+	-- the world, other props and the player, and its own group comes back after the move
+	ent:SetCollisionGroup(COLLISION_GROUP_IN_VEHICLE)
+	timer.Create("SPeditor.Move" .. ent:EntIndex(), 0.25, 1, function()
+		if not IsValid(ent) or ent.SPeditor_MoveSerial ~= serial then return end
+		ent:SetCollisionGroup(ent.SPeditor_Collision or COLLISION_GROUP_NONE)
+		ent.SPeditor_Collision = nil
+	end)
+end
+
 function S.SetTransform(ent, pos, ang)
+	S.KeepCollisionOff(ent)
 	if S.IsRagdoll(ent) then
 		local root = ent:GetPhysicsObjectNum(0)
 		if not IsValid(root) then return end
@@ -1025,8 +1055,8 @@ function S.SpawnModel(ply, model, pos, ang)
 
 	S.Freeze(ent)
 	S.StoreInit(ent)
-	-- the face at rest: a TF2 mercenary (HWM) came with every slider at -1 — a crooked, pursed mouth
-	SPeditor.FlexRest(ent)
+	-- the face is left as the model came (see S.StoreFlexHome): putting every slider at zero
+	-- turned the two-sided sliders of a TF2 mercenary to their middle and bent the face
 	-- a model without physics is a prop_dynamic, and it plays its first animation over and
 	-- over: posed by bone offsets, it would sway under them. It stands still in the editor; the
 	-- animation and its moment are a choice of the base pose (look.seq, S.ApplyLook).
@@ -1556,7 +1586,11 @@ local function resetBones(ent)
 end
 
 local function resetFlex(ent)
-	SPeditor.FlexRest(ent)
+	if ent.SPeditor_FlexHome then
+		for i, w in pairs(ent.SPeditor_FlexHome) do ent:SetFlexWeight(i, w) end
+	else
+		SPeditor.FlexRest(ent)
+	end
 	S.SetEye(ent, nil)
 end
 
@@ -1776,14 +1810,18 @@ function S.ApplyPose(ent, pose)
 	end
 
 	if type(pose.flex) == "table" then
-		SPeditor.FlexRest(ent)
+		-- sliders the key does not hold stay at the face the model came with (a TF2 mercenary's
+		-- two-sided sliders rest at the bottom, not at zero)
+		if ent.SPeditor_FlexHome then
+			for i, w in pairs(ent.SPeditor_FlexHome) do ent:SetFlexWeight(i, w) end
+		else
+			SPeditor.FlexRest(ent)
+		end
 		local byId = {}
 		for k, w in pairs(pose.flex) do
 			local id = mapFlex(k)
 			if id and tonumber(w) then byId[id] = tonumber(w) end
 		end
-		-- a face saved before it was ever set (sliders at the bottom, b0.2.6): at rest
-		SPeditor.FlexFixUnset(ent, byId)
 		for id, w in pairs(byId) do S.SetFlex(ent, id, w) end
 	end
 
