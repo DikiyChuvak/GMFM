@@ -3,7 +3,7 @@ SPeditor — Help → Report a problem (a0.8). Reports like "the mouse pointer i
 acted on: nothing said what the game, the settings or the error were. The window builds one text
 — what the player says happened, the errors the editor caught this session (both realms, see
 sh_errors.lua), the game and editor settings that matter, the mounted addons — copies it and
-opens a new issue on GMFM-Misc's GitHub page to paste it there. Nothing is sent anywhere
+opens the Bug Report thread of the Workshop page to paste it there. Nothing is sent anywhere
 by the editor itself.
 
   SPeditor.BuildReport(what)   the text of the report

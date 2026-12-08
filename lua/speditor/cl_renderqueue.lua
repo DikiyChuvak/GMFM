@@ -70,7 +70,7 @@ function UI.OpenRenderQueue()
 		if now < waitUntil then return end
 		if phase == "advance" then nextShot()
 		elseif phase == "aim" then
-			SPeditor.Poster.Start()
+			SPeditor.Poster.Start(nil, nil, true)   -- the queue saves every shot by itself
 			phase, waitUntil = "render", now + 0.5
 		elseif phase == "render" and not SPeditor.Poster.Busy() then
 			-- the poster keeps its finished job; only its Busy flag changes when it is done

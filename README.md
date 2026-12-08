@@ -16,9 +16,77 @@ credited) — message me on Steam first so I can look at what you have changed. 
 Chinese translation is by [fugui9527121](https://github.com/fugui9527121) — thank you!*
 
 This repository is the **full source code** of GM:FM — the addon, its gamemode, shaders and
-tools. Release **r1.2** is the default branch and the version on the Steam Workshop; r1.1 stays
-on the `r1.1` tag (r1.0 on `r1.0`, `b0.3` before it). How to use the editor is explained inside
-the game: **Help → How to use** (illustrated guides with live demonstrations).
+tools. Release **r1.2.1** is the current version; **r1.2** is the previous one, and both are
+described below. How to use the editor is explained inside the game: **Help → How to use**
+(illustrated guides with live demonstrations).
+
+## Changes and fixes (r1.2.1)
+
+Release r1.2.1 fixes what was reported after r1.2.
+
+**Attached objects keep their motion when detached**
+
+- A key of an object held in a hand or at a bone takes the place the parent's last move gave it,
+  not the place from the tick before: a weapon keyed right after the hand was posed no longer
+  lags behind it.
+- "Detach, keeping the motion" writes the sampled path as free keys even when older keys still say
+  the object is attached: the object stays detached and follows the path the hand gave it.
+
+**Materials do not leak backwards**
+
+- A submaterial or a whole material keyed at a later frame no longer shows before its key on the
+  first pass or in the first poster: a key clears the slots of its track that it does not set,
+  while slots no key touches keep what another tool put there.
+- A direct Material / SubMaterial tool change is taken by the next key and no longer keeps the
+  next key from clearing its slots.
+
+**BVH mocap moves the model**
+
+- A ragdoll gets keys of its physics bodies from a BVH file, not bone offsets: the model no
+  longer stays in its T-pose and its eyes keep their shape. The units and the up axis of the
+  file are converted on import.
+- A bone key of a hand or foot in the move mode holds its IK chain too: the first position key
+  keeps its pose, and the limb plays as it does in the Graph editor.
+
+**One picture render**
+
+- The Picture tab of the Render window is the progressive render now (experimental): the passes refine the
+  smoothing, the depth of field and the soft shadows, the same button stops the render, and Save
+  writes the picture at any pass. Autosave, render elements and blur are in the same tab. The
+  separate Poster window and its File menu item are gone; the render queue uses the same tab.
+- Transparent background (PNG) now makes a real transparent picture: the AlphaShot method draws
+  the map black in one picture and white in the other and turns the difference into the alpha
+  channel, so the object keeps its edges with no background around it. It is a one-shot PNG;
+  progressive passes, depth of field, render elements and the engine frame are not applied.
+- The transparent background has edge cutoff, edge softness and clean edge colour, and the
+  Render window preview shows the result over a checkerboard. It is still-picture only: an
+  animation always has an opaque background. With the Steam screenshot format the transparent
+  PNG is saved and the Steam screenshot is taken over black.
+- The two viewports have separate Render look switches and, in each gear menu, a Buttons list that
+  chooses which helper buttons that viewport shows.
+
+**The built-in player shows the render look without smearing**
+
+- The player's render-look frame is drawn into a texture of its own: while an animation plays it
+  no longer floats or doubles. With the render look off nothing changes.
+
+**Scene faces keep the expression that was set**
+
+- A scene saves every face slider that differs from the model's own rest, including the middle
+  of a two-sided TF2 slider (0). Before, those sliders were left out and the crooked
+  bottom-of-range face came back after loading. Older scenes open with the rest face, and
+  pending face edits are sent before the scene is written.
+
+**Undo of Break into pieces restores the object**
+
+- Undo after Break into pieces brings the original prop back visible, with its colour, material
+  and look, not only its keys; redo hides it again and brings the pieces back.
+
+**Scenes open on the frame they were saved at**
+
+- A scene saves its playhead and restores it with the pose, attached objects included; older
+  scenes open on frame 0. The influence of a look-at is saved too, so a camera no longer turns all
+  the way to its target after loading.
 
 ## Changes and fixes (r1.2)
 
@@ -50,96 +118,6 @@ Release r1.2 is a hotfix for the problems reported after r1.1 and the Garry's Mo
 - A ghost now draws the bones of its key as well: a `prop_dynamic`'s pose and a ragdoll's fingers,
   not only where the object stood. The Bone keys and ghosts guide states when ghosts appear: the
   selected object, keys before and after the playhead, paused, in the Motion Editor.
-
-## Changes and fixes (r1.1)
-
-Release r1.1 builds on r1.0. Please report anything unexpected in
-[issues](https://github.com/DikiyChuvak/GMFM/issues).
-
-**Demos and HLAE are gone**
-
-- The demo import and everything that needed HLAE are removed for good: the client file
-  `cl_saeditor_demo.lua`, its network messages, the File menu item, the guide tab, the About
-  entry and all `sa_dm_*` strings (English, Russian, Chinese). Recording a gameplay take,
-  scenes and the render are untouched.
-- The About window's news list now skips a missing entry instead of stopping at it (the removed
-  demo entry would have hidden every entry after it).
-
-**PAC3 outfits no longer leak**
-
-- The outfit list is synced with the object's UID, not only its entity index, and the server
-  sends a "forget" message when an object is removed. A new object that takes the index of a
-  removed one does not put on the old outfits, while outfits survive PVS transitions and undo.
-
-**Materials changed by other tools**
-
-- A key, a preset, `S.CaptureLook` and the scene file now take the materials the game's own
-  Material / SubMaterial tool set on the entity, instead of overwriting them. Between keys only
-  the slots the key controls (and the ones the previous key set) change, so an outside edit is
-  kept.
-
-**Mocap for a foreign skeleton**
-
-- The BVH import window has a **Bones…** button: the joints on the left, the model's bones on
-  the right with a search, a "Match by name" button, and the map is saved per model in
-  `data/speditor/bvhmaps/`. Name matching now understands thigh / leg, forearm / elbow,
-  left / right and numbers, and each bone is used once.
-
-**A crash when opening a scene**
-
-- A scene with coloured material slots and the camera's ambient occlusion on could close the
-  game while it was drawn: the occlusion's depth pass and the per-slot material colours were
-  applied in the same draw (a native crash in `DrawModel`). The depth pass and the shadow maps now
-  draw such objects with their own material only; the colours still show in the viewport and in
-  the render.
-- A long session no longer fills the memory. The colour mixer used to make a new material for
-  every step of a drag (the game never frees a material), and the render look made a new set of
-  render targets for every size a dragged splitter passed through (the game never frees a render
-  target either). Both are capped now; Help → Problems and answers has "The game closes when I
-  open a scene".
-
-**Help**
-
-- New answers in Help → Problems and answers: an effect of a weapon pack that is not part of
-  the scene, the map's doors and buttons (the editor animates scene objects, not `func_door`),
-  and working on a server or with another player.
-
-**Core (r1.1)**
-
-- Performance: View → Interface settings → Appearance → Performance → **Viewport picture
-  resolution** (100 / 85 / 75 / 50 %). The scene inside the viewports (and the moving render-look
-  frames) is drawn at that share of the screen's pixels; the windows, the gizmo and the final
-  render keep their resolution, and the render look at rest is always full. On a 2K / 4K screen
-  or with many addons this is the direct way to more frames per second without losing the render.
-- Scene diagnostics now also names other addons that hook `RenderScene` / `CalcView` (the usual
-  source of a strange picture or camera with many addons), the world's entity count and the
-  errors caught since the game started.
-- The GM:FM gamemode keeps the filmmaker out of the scene: while the editor is open the player
-  takes no damage and NPCs do not target them; the editor is unchanged in Sandbox.
-- Motion Editor: **Remove redundant keys**, **Resample** (a key every 1 / 2 / 3 / 5 / 10
-  frames) and **Keep only the selection** in the time selection menu, for imported mocap and
-  recorded takes. Redundant removal works on whole keys; resample works on tracks without
-  per-bone / per-slider keys (those are left alone). All three are one undo step.
-- More of SFM's rig: **Aim** (keep looking at) now works for props, characters and single
-  bones, not only cameras and lights; a **Rotation** constraint follows the target's turn around
-  the vertical;
-  a **persistent IK target** makes a ragdoll's hand or foot follow an object (the chain is solved
-  every tick, saved with the scene, undo and duplicate); the light rig has a **bounce** light and
-  a **master colour** for the selected lights; **bookmark sets** keep named copies of the
-  bookmarks; the camera's ambient occlusion has **AOTint** (three sliders).
-- Old scenes, animations and poster settings keep working: the scene and SAeditor formats are
-  unchanged, and a scene saved before this update loads with its keys.
-
-**Bone keys and faces**
-
-- The **Bone keys** mode is back as a timeline toggle (the branch button, off by default): K
-  then keys only the selected bone, and a key of the whole body leaves the bones that have keys
-  of their own alone, so a body key no longer flattens their motion. Auto key still keys only
-  the bones a drag moved.
-- Auto key after a face edit now keys the whole face at that frame (an expression is a
-  combination of sliders), and the first face key always holds the whole face, so the other
-  sliders no longer change as the playhead moves. One slider alone can still be keyed from its
-  row on the timeline.
 
 ### Run it from the source
 

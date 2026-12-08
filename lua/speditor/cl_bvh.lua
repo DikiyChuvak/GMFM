@@ -41,11 +41,16 @@ local function parseBVH(text)
 			joints[#joints + 1] = cur
 			stack[#stack + 1] = cur
 		elseif w[1] == "End" then
-			-- the end site has no keys of its own
+			-- the end site has no keys of its own, and its OFFSET must not be taken for the
+			-- joint it hangs from; the sentinel is popped by its closing brace
+			stack[#stack + 1] = false
+			cur = nil
 		elseif w[1] == "{" then
 			-- opened
 		elseif w[1] == "}" then
-			if #stack > 0 then stack[#stack] = nil end
+			-- close a joint -> its parent; close an End Site -> the joint it belonged to
+			table.remove(stack)
+			cur = stack[#stack]
 		elseif w[1] == "OFFSET" and cur then
 			cur.offset = Vector(tonumber(w[2]) or 0, tonumber(w[3]) or 0, tonumber(w[4]) or 0)
 		elseif w[1] == "CHANNELS" and cur then
@@ -218,29 +223,155 @@ local function resolveMap(ent, map)
 	return out
 end
 
--- world transforms of the joints at one frame: local offset + the rotation channels applied
-local function frameTransforms(bvh, vals)
-	local pos, ang = {}, {}
+-- The rest places of the joints: the offsets alone (the rotation channels are zero at rest).
+local function restPositions(bvh)
+	local pos = {}
+	for _, j in ipairs(bvh.joints) do
+		local o = j.offset
+		if j.parent and pos[j.parent] then
+			local pp = pos[j.parent]
+			pos[j] = Vector(pp.x + o.x, pp.y + o.y, pp.z + o.z)
+		else
+			pos[j] = Vector(o.x, o.y, o.z)
+		end
+	end
+	return pos
+end
+
+-- Which axis of the file is up: BVH files are Y-up as a rule (Mixamo, MotionBuilder), while
+-- 3ds Max / Biped files and Source are Z-up. The head is on the spine either way, so its rest
+-- place (or the first chain of the spine) says the axis; the arms in a T-pose would not.
+local function upAxis(bvh)
+	local rest = restPositions(bvh)
+	local root = bvh.joints[1]
+	if not root then return 3 end
+	local head
+	for _, j in ipairs(bvh.joints) do
+		if string.find(string.lower(j.name or ""), "head", 1, true) then head = j break end
+	end
+	local v
+	if head and rest[head] and rest[root] then
+		v = rest[head] - rest[root]
+	else
+		local j, sum, step = root, Vector(0, 0, 0), 0
+		while step < 8 do
+			step = step + 1
+			local nextJ
+			for _, k in ipairs(bvh.joints) do if k.parent == j then nextJ = k break end end
+			if not nextJ then break end
+			local o = nextJ.offset
+			sum = sum + Vector(o.x, o.y, o.z)
+			j = nextJ
+		end
+		v = sum
+	end
+	local ax, ay, az = math.abs(v.x), math.abs(v.y), math.abs(v.z)
+	if ax >= ay and ax >= az then return 1 end
+	if ay >= az then return 2 end
+	return 3
+end
+
+-- A cyclic permutation of the axes keeps the right hand: Y-up (x y z -> z x y), X-up
+-- (x y z -> y z x), Z-up stays as it is. No mirror, or the model's left and right would swap.
+local function axisMap(up)
+	if up == 1 then return function(v) return Vector(v.y, v.z, v.x) end end
+	if up == 2 then return function(v) return Vector(v.z, v.x, v.y) end end
+	return function(v) return v end
+end
+
+-- The same permutation for a turn: the basis vectors go through it and the matrix gives the
+-- angles back (a plain Angle(rx, ry, rz) would keep the file's axes).
+local function mapAngle(a, map)
+	local m = Matrix()
+	m:SetAngles(a)
+	local f, r, u = map(m:GetForward()), map(m:GetRight()), map(m:GetUp())
+	local out = Matrix()
+	out:SetForward(f)
+	out:SetRight(r)
+	out:SetUp(u)
+	return out:GetAngles()
+end
+
+-- world transforms of the joints at one frame: offsets, the channel rotations in the order the
+-- file gives them, and the parent chain. map — the file's axes to the game's (nil: Z-up).
+local function frameTransforms(bvh, vals, map)
+	local pos, ang, world = {}, {}, {}
 	local vi = 1
 	for _, j in ipairs(bvh.joints) do
-		local px, py, pz, rx, ry, rz = 0, 0, 0, 0, 0, 0
+		local px, py, pz = 0, 0, 0
+		local rot = Matrix()
 		for _, ch in ipairs(j.channels) do
 			local v = tonumber(vals[vi]) or 0; vi = vi + 1
 			if ch == "Xposition" then px = v elseif ch == "Yposition" then py = v elseif ch == "Zposition" then pz = v
-			elseif ch == "Xrotation" then rx = v elseif ch == "Yrotation" then ry = v elseif ch == "Zrotation" then rz = v end
+			elseif ch == "Xrotation" then
+				local r = Matrix(); r:SetAngles(Angle(v, 0, 0)); rot = rot * r
+			elseif ch == "Yrotation" then
+				local r = Matrix(); r:SetAngles(Angle(0, v, 0)); rot = rot * r
+			elseif ch == "Zrotation" then
+				local r = Matrix(); r:SetAngles(Angle(0, 0, v)); rot = rot * r
+			end
 		end
-		local localPos = Vector(px + j.offset.x, py + j.offset.y, pz + j.offset.z)
-		local localAng = Angle(rx, ry, rz)
-		if j.parent then
-			local pp, pa = pos[j.parent] or vector_origin, ang[j.parent] or angle_zero
-			local wp, wa = LocalToWorld(localPos, localAng, pp, pa)
-			pos[j], ang[j] = wp, wa
+		local localPos = Vector(j.offset.x + px, j.offset.y + py, j.offset.z + pz)
+		local m = Matrix()
+		m:Set(rot)
+		if j.parent and world[j.parent] then
+			m = world[j.parent] * rot
+			m:SetTranslation(world[j.parent] * localPos)
 		else
-			pos[j], ang[j] = localPos, localAng
+			m:SetTranslation(localPos)
+		end
+		world[j] = m
+		pos[j], ang[j] = m:GetTranslation(), m:GetAngles()
+	end
+	if map then
+		for j in pairs(pos) do
+			pos[j] = map(pos[j])
+			ang[j] = mapAngle(ang[j], map)
 		end
 	end
 	return pos, ang
 end
+
+-- A BVH is made for a skeleton of its own size: a file in centimetres on a model in Source
+-- units (inches) stretches the limbs 2.5 times. The ratio of the model's own body places to
+-- the file's rest skeleton gives the scale; the middle value keeps a bent limb or a T-pose
+-- from moving it far. 1 — no usable pairs.
+local function autoScale(ent, bvh, mapping)
+	local rest = restPositions(bvh)
+	local root = bvh.joints[1]
+	if not root then return 1 end
+	local rag = C.IsRagdoll(ent)
+	local rootBody = rag and ent:GetPhysicsObjectNum(0)
+	local rootPos = rag and rootBody and rootBody:GetPos() or ent:GetPos()
+	local ratios, used = {}, {}
+	for _, j in ipairs(bvh.joints) do
+		local bi = findBone(ent, j.name, mapping)
+		if bi then
+			local key, mp
+			if rag then
+				local pi = SPeditor.PhysOfBoneUp(ent, bi)
+				local p = pi and ent:GetPhysicsObjectNum(pi)
+				if p then key, mp = pi, p:GetPos() end
+			else
+				key, mp = bi, ent:GetBonePosition(bi)
+			end
+			if key and mp and not used[key] then
+				used[key] = true
+				local d = (rest[j] - rest[root]):Length()
+				local dm = rootPos:Distance(mp)
+				if d > 1 and dm > 1 then ratios[#ratios + 1] = dm / d end
+			end
+		end
+	end
+	if #ratios < 3 then return 1 end
+	table.sort(ratios)
+	local s = ratios[math.floor((#ratios + 1) / 2)]
+	if not s or s ~= s or s < 0.05 or s > 20 then return 1 end
+	return s
+end
+
+local function vecOut(v) return { v.x, v.y, v.z } end
+local function angOut(a) return { a.p, a.y, a.r } end
 
 function UI.ImportBVH(path, ent, start, mapping)
 	start = math.floor(tonumber(start) or 0)
@@ -249,22 +380,60 @@ function UI.ImportBVH(path, ent, start, mapping)
 	if not bvh then SPeditor.Notify("#bvh_bad|" .. tostring(err), 1) return nil end
 	if not IsValid(ent) then SPeditor.Notify("#sa_smh_no_target", 1) return nil end
 	local map = mapping and resolveMap(ent, mapping) or nil
+	-- the file may be Y-up and in centimetres (a Mixamo or MotionBuilder BVH); the model is
+	-- Z-up and in Source units. The rest skeleton says the up axis, the model's own limbs — the
+	-- scale.
+	local up = upAxis(bvh)
+	local axisFn = up ~= 3 and axisMap(up) or nil
+	local scale = autoScale(ent, bvh, map)
 
 	local model = string.GetFileFromFilename(ent:GetModel() or "")
 	local out = { Map = game.GetMap(), Entities = { { Model = model, Frames = {} } } }
+	-- A ragdoll is moved by its physics bodies: the BVH joints become physbones (world places of
+	-- the bodies), not bone manipulations — manipulations do not move the bodies and the model
+	-- stayed in its T-pose. A model with a skeleton but no physics uses the bone offsets.
+	local rag = C.IsRagdoll(ent)
 	local used = 0
 	for i, vals in ipairs(bvh.frames) do
-		local pos, ang = frameTransforms(bvh, vals)
-		local bones = {}
-		for j, jd in ipairs(bvh.joints) do
-			local bi = findBone(ent, jd.name, map)
-			if bi then
-				bones[bi] = { Pos = pos[j], Ang = ang[j], Scale = Vector(1, 1, 1) }
+		local pos, ang = frameTransforms(bvh, vals, axisFn)
+		if scale ~= 1 and bvh.joints[1] then
+			local rp = pos[bvh.joints[1]]
+			for j in pairs(pos) do pos[j] = rp + (pos[j] - rp) * scale end
+		end
+		local ed
+		if rag then
+			local pb = {}
+			for j, jd in ipairs(bvh.joints) do
+				local bi = findBone(ent, jd.name, map)
+				if bi then
+					local pi = SPeditor.PhysOfBoneUp(ent, bi)
+					if pi and not pb[pi] then
+						pb[pi] = { Pos = vecOut(pos[jd]), Ang = angOut(ang[jd]) }
+						used = used + 1
+					end
+				end
+			end
+			-- the root body (the pelvis) is what the whole ragdoll is placed by: if no joint
+			-- landed on it, the BVH root is the body 0
+			if not pb[0] and bvh.joints[1] then
+				local root = bvh.joints[1]
+				pb[0] = { Pos = vecOut(pos[root]), Ang = angOut(ang[root]) }
 				used = used + 1
 			end
+			ed = { physbones = pb }
+		else
+			local bones = {}
+			for j, jd in ipairs(bvh.joints) do
+				local bi = findBone(ent, jd.name, map)
+				if bi then
+					bones[bi] = { Pos = vecOut(pos[jd]), Ang = angOut(ang[jd]), Scale = { 1, 1, 1 } }
+					used = used + 1
+				end
+			end
+			ed = { bones = bones }
 		end
 		out.Entities[1].Frames[#out.Entities[1].Frames + 1] = {
-			Position = i, EntityData = { bones = bones },
+			Position = i, EntityData = ed,
 			EaseIn = 0, EaseOut = 0,
 		}
 	end

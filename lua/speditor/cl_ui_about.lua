@@ -25,8 +25,6 @@ surface.CreateFont("SPeditor.Title", { font = "Tahoma", size = 34, weight = 800,
 
 -- Skins bundled with the editor as themes: their authors' pages in the Steam Workshop
 local WORKSHOP = "https://steamcommunity.com/sharedfiles/filedetails/?id="
--- (b0.3) the fork several improvements of this version come from
-local MISC_URL = "https://github.com/T0bycat/GMFM-misc"
 local SKIN_LINKS = {
 	{ name = "EcoUI",                 author = "ELuminumG24",       id = "3255386124" },
 	{ name = "Dark UI Spawnmenu",     author = "AquaRex",           id = "888392108" },
@@ -99,6 +97,16 @@ UI.NewsLinks = {
 	about_r12_3 = { guides = { "sa_face" }, open = {} },
 	about_r12_4 = { guides = { "posing" }, open = {} },
 	about_r12_5 = { guides = { "sa_bones" }, open = {} },
+	about_r121_2 = { guides = { "attach" }, open = {} },
+	about_r121_3 = { guides = { "props" }, open = {} },
+	about_r121_4 = { guides = { "sa_keys" }, open = {} },
+	about_r121_5 = { guides = { "sa_keys", "camera" }, open = {} },
+	about_r121_6 = { guides = { "render", "sa_render" }, open = {} },
+	about_r121_7 = { guides = { "render", "sa_render" }, open = {} },
+	about_r121_8 = { guides = { "bvh_import" }, open = {} },
+	about_r121_9 = { guides = { "sa_bones" }, open = {} },
+	about_r121_10 = { guides = { "render", "sa_render" }, open = {} },
+	about_r121_11 = { guides = { "sa_face" }, open = {} },
 	-- r1.0 (test): the new timeline controls
 	about_r10_2 = { guides = { "sa_keys", "sa_tween" }, open = { { "sa_timeline", page("sa_timeline") } } },
 	about_r10_3 = { guides = { "sa_elements", "diagnostics", "sa_smh" }, open = {} },
@@ -212,15 +220,6 @@ function UI.OpenAbout()
 		link:SetSize(UI.S(110), UI.S(22))
 		link.DoClick = function() gui.OpenURL(github) end
 	end
-	-- (b0.3) a credit to the fork whose improvements are in this version
-	local fork = vgui.Create("DButton", head)
-	fork:SetPos(12 + ICON_SIZE + 16 + 120, 106)
-	fork:SetText("GMFM-Misc")
-	fork:SetIcon("icon16/world_link.png")
-	fork:SetTooltip(L("about_fork_hint"))
-	UI.StyleButton(fork)
-	fork:SetSize(UI.S(110), UI.S(22))
-	fork.DoClick = function() gui.OpenURL(MISC_URL) end
 
 	local foot = vgui.Create("DPanel", body)
 	foot:Dock(BOTTOM)

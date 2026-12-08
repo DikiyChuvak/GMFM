@@ -38,6 +38,7 @@ local function withMeta(ent, d)
 	if aim and IsValid(aim.target) then
 		d.aimUID  = aim.target.SPeditor_UID
 		d.aimBone = (aim.bone >= 0) and aim.target:GetBoneName(aim.bone) or ""
+		d.aimWeight = aim.weight                  -- influence, 0..1 (b0.2.6); 1 when it was not set
 	end
 	if IsValid(ent.SPeditor_FocusOn) then d.focusUID = ent.SPeditor_FocusOn.SPeditor_UID end
 	-- a bone that aims at the target (P1): its name, and the target bone stays in aimBone
@@ -211,7 +212,7 @@ function S.RestoreItem(ply, it)
 		local parent = tonumber(it.attachUID) and S.FindUID(ply, tonumber(it.attachUID))
 		if parent then S.AttachByName(ent, parent, it.attachBone, it.attachWear, it.attachMode, it.attachOff) end
 		local target = tonumber(it.aimUID) and S.FindUID(ply, tonumber(it.aimUID))
-		if target then S.AimByName(ent, target, it.aimBone, it.aimSrc) end
+		if target then S.AimByName(ent, target, it.aimBone, it.aimSrc, it.aimWeight) end
 		local focus = tonumber(it.focusUID) and S.FindUID(ply, tonumber(it.focusUID))
 		if focus then S.SetFocusOn(ent, focus) end
 		local ikTarget = tonumber(it.ikUID) and S.FindUID(ply, tonumber(it.ikUID))
@@ -223,12 +224,12 @@ function S.RestoreItem(ply, it)
 	return ent
 end
 
-function S.AimByName(ent, target, boneName, srcName)
+function S.AimByName(ent, target, boneName, srcName, weight)
 	local bone = -1
 	if type(boneName) == "string" and boneName ~= "" then bone = target:LookupBone(boneName) or -1 end
 	local src = -1
 	if type(srcName) == "string" and srcName ~= "" then src = ent:LookupBone(srcName) or -1 end
-	return S.SetAim(ent, target, bone, nil, src)
+	return S.SetAim(ent, target, bone, weight, src)
 end
 
 -- off: six numbers, the offset from a bone the client draws (withMeta; b0.2.6)
@@ -391,7 +392,7 @@ S.Receive("SceneLoad", function(ply)
 		local parent = type(it) == "table" and tonumber(it.attachTo) and spawned[tonumber(it.attachTo)]
 		if spawned[i] and parent then S.AttachByName(spawned[i], parent, it.attachBone, it.attachWear, it.attachMode, it.attachOff) end
 		local target = type(it) == "table" and tonumber(it.aimTo) and spawned[tonumber(it.aimTo)]
-		if spawned[i] and target then S.AimByName(spawned[i], target, it.aimBone, it.aimSrc) end
+		if spawned[i] and target then S.AimByName(spawned[i], target, it.aimBone, it.aimSrc, it.aimWeight) end
 		local focus = type(it) == "table" and tonumber(it.focusTo) and spawned[tonumber(it.focusTo)]
 		if spawned[i] and focus then S.SetFocusOn(spawned[i], focus) end
 		local ikTarget = type(it) == "table" and tonumber(it.ikTo) and spawned[tonumber(it.ikTo)]
