@@ -233,6 +233,27 @@ end
 ---------------------------------------------------------------------
 -- Viewport
 ---------------------------------------------------------------------
+-- The helper buttons of a viewport can be chosen in its gear → Buttons. The hidden ones are
+-- kept per viewport as a list of ids (an empty list: all of them, also a button added later).
+local VP_HIDDEN = {
+	primary = CreateClientConVar("gmfm_vp_hidden_primary", "", true, false, "Primary Viewport: hidden helper buttons"),
+	secondary = CreateClientConVar("gmfm_vp_hidden_secondary", "", true, false, "Secondary Viewport: hidden helper buttons"),
+}
+
+local function vpHidden(pass)
+	local set = {}
+	local cv = VP_HIDDEN[pass]
+	for id in string.gmatch(cv and cv:GetString() or "", "[^,]+") do set[id] = true end
+	return set
+end
+
+local function vpSaveHidden(pass, set)
+	local list = {}
+	for id in pairs(set) do list[#list + 1] = id end
+	table.sort(list)
+	RunConsoleCommand("gmfm_vp_hidden_" .. pass, table.concat(list, ","))
+end
+
 local function buildViewport(title, key, pass)
 	local win, body = Dock.Create({ key = key, id = key, title = title, w = 600, h = 450, dockable = true,
 			icon = "icon16/monitor.png" })
@@ -296,16 +317,33 @@ local function buildViewport(title, key, pass)
 		surface.DrawRect(0, 0, w, 1)
 	end
 
-	UI.IconButton(bar, "icon16/arrow_out.png", L("act_move") .. " (1)", function() C.gizmo.mode = "move" end,
+	local vpButtons, hidden = {}, vpHidden(pass)
+	local sep
+	local function addVpButton(id, label, icon, tip, fn, state)
+		local b = UI.IconButton(bar, icon, tip, fn, state)
+		vpButtons[#vpButtons + 1] = { id = id, label = label, btn = b }
+		return b
+	end
+	local function vpApply()
+		local any = false
+		for _, d in ipairs(vpButtons) do
+			local on = not hidden[d.id]
+			d.btn:SetVisible(on)
+			any = any or on
+		end
+		if sep then sep:SetVisible(any) end
+	end
+
+	addVpButton("move", L("act_move"), "icon16/arrow_out.png", L("act_move") .. " (1)", function() C.gizmo.mode = "move" end,
 	function() return C.gizmo.mode == "move" end)
-	UI.IconButton(bar, "icon16/arrow_rotate_clockwise.png", L("act_rotate") .. " (2)", function() C.gizmo.mode = "rotate" end,
+	addVpButton("rotate", L("act_rotate"), "icon16/arrow_rotate_clockwise.png", L("act_rotate") .. " (2)", function() C.gizmo.mode = "rotate" end,
 	function() return C.gizmo.mode == "rotate" end)
-	UI.IconButton(bar, "icon16/arrow_inout.png", L("act_scale") .. " (4)", function() C.gizmo.mode = "scale" end,
+	addVpButton("scale", L("act_scale"), "icon16/arrow_inout.png", L("act_scale") .. " (4)", function() C.gizmo.mode = "scale" end,
 	function() return C.gizmo.mode == "scale" end)
-	UI.IconButton(bar, "icon16/world.png", L("view_space"), function()
+	addVpButton("world", L("view_space"), "icon16/world.png", L("view_space"), function()
 		C.gizmo.space = (C.gizmo.space == "world") and "local" or "world"
 	end, function() return C.gizmo.space == "world" end)
-	local ikBtn = UI.IconButton(bar, "icon16/user_go.png", L("ik_hint") .. " (I)\n" .. L("ik_rclick"), function()
+	local ikBtn = addVpButton("ik", L("ik_hint"), "icon16/user_go.png", L("ik_hint") .. " (I)\n" .. L("ik_rclick"), function()
 		C.SetIK(not C.gizmo.ik)
 		if C.gizmo.ik then SPeditor.Notify(L("ik_hint"), 0) end
 	end, function() return C.gizmo.ik end)
@@ -321,64 +359,82 @@ local function buildViewport(title, key, pass)
 	end
 	ikBtn.DoRightClick = ikMenu
 	-- (b0.2.6-misc.1) Auto pose (cl_autopose.lua): lit while it acts (it needs IK or the rig, and turns IK on)
-	local apBtn = UI.IconButton(bar, "icon16/group_go.png", L("autopose") .. "\n" .. L("ik_rclick"), function()
+	local apBtn = addVpButton("autopose", L("autopose"), "icon16/group_go.png", L("autopose") .. "\n" .. L("ik_rclick"), function()
 		local on = not C.AutoPoseActive()
 		C.SetAutoPose(on)
 		SPeditor.Notify(L(on and "autopose_on" or "autopose_off"), 0)
 	end, function() return C.AutoPoseActive() end)
 	apBtn.DoRightClick = ikMenu
 	-- the character rig (a0.9, cl_rig.lua)
-	UI.IconButton(bar, "icon16/user_suit.png", L("rig_hint") .. " (" .. C.Keys.Text("rig") .. ")", function()
+	addVpButton("rig", L("rig_hint"), "icon16/user_suit.png", L("rig_hint") .. " (" .. C.Keys.Text("rig") .. ")", function()
 		C.SetRig(not C.RigOn())
 		if C.RigOn() then SPeditor.Notify(L("rig_hint"), 0) end
 	end, function() return C.RigOn() end)
-	local stretchBtn = UI.IconButton(bar, "icon16/arrow_out.png", L("stretch_hint") .. " (" .. C.Keys.Text("stretch") .. ")", function()
+	local stretchBtn = addVpButton("stretch", L("stretch_hint"), "icon16/arrow_out.png", L("stretch_hint") .. " (" .. C.Keys.Text("stretch") .. ")", function()
 		C.SetStretch(not C.gizmo.stretch)
 		if C.gizmo.stretch then SPeditor.Notify(L("stretch_hint"), 0) end
 	end, function() return C.gizmo.stretch end)
 	stretchBtn.SPThemeKey = false          -- not the move picture of a theme
 
-	local sep = vgui.Create("DPanel", bar)
+	sep = vgui.Create("DPanel", bar)
 	sep:Dock(LEFT)
 	sep:DockMargin(6, 6, 4, 6)
 	sep:SetWide(UI.S(1))
 	sep.Paint = function(_, w, h) surface.SetDrawColor(COL.BORDER) surface.DrawRect(0, 0, 1, h) end
 
-	UI.IconButton(bar, "icon16/table.png", L("view_guides"), function()
+	addVpButton("guides", L("view_guides"), "icon16/table.png", L("view_guides"), function()
 		local m = SPeditor.UI.Menu()
 		for _, g in ipairs(C.GUIDE_LIST) do
 			m:AddOption(L("guide_" .. g), function() C.ToggleGuide(g) end):SetChecked(C.HasGuide(g))
 		end
 		m:Open()
 	end)
-	UI.IconButton(bar, "icon16/chart_line.png", L("view_skeleton"), function() C.showSkeleton = not C.showSkeleton end,
+	addVpButton("skeleton", L("view_skeleton"), "icon16/chart_line.png", L("view_skeleton"), function() C.showSkeleton = not C.showSkeleton end,
 	function() return C.showSkeleton end)
-	UI.IconButton(bar, "icon16/lightbulb.png", L("view_fullbright"), function() C.fullbright = not C.fullbright end,
+	addVpButton("fullbright", L("view_fullbright"), "icon16/lightbulb.png", L("view_fullbright"), function() C.fullbright = not C.fullbright end,
 	function() return C.fullbright end)
-	if pass == "primary" then
-		-- the frame as the render makes it (cl_render.lua, R.LookOn)
-		UI.IconButton(bar, "icon16/photo.png", L("vp_look"), function()
-			local R = SPeditor.Render
-			local on = not R.LookOn()
-			R.SetLook(on)
-			SPeditor.Notify(on and "#vp_look_on_hint" or "#vp_look_off_hint", 0)
-		end, function() return SPeditor.Render.LookOn() end)
-		-- the camera looked through records its own moves (C.CameraRecords)
-		UI.IconButton(bar, "icon16/bullet_red.png", L("cam_rec"), function()
-			local cam = C.GetViewCamera() or (C.IsCamera(C.selected) and C.selected or nil)
-			if not IsValid(cam) then SPeditor.Notify("#cam_rec_need", 0) return end
-			C.SetCameraRecords(cam, not C.CameraRecords(cam))
-		end, function()
-			local cam = C.GetViewCamera() or (C.IsCamera(C.selected) and C.selected or nil)
-			return C.CameraRecords(cam)
-		end)
+	-- both viewports: the frame as the render makes it (cl_render.lua, R.LookOn); each viewport
+	-- shoots its own camera, so the Secondary Viewport shows its own render look
+	local function vpCam()
+		if pass == "secondary" then
+			local src = UI.SecondaryVP and UI.SecondaryVP.GetSource and UI.SecondaryVP.GetSource()
+			return src and src.ent or nil
+		end
+		return C.GetViewCamera() or (C.IsCamera(C.selected) and C.selected or nil)
 	end
+	addVpButton("look", L("vp_look"), "icon16/photo.png", L("vp_look"), function()
+		local R = SPeditor.Render
+		local cur = pass == "secondary" and R.LookOn2() or R.LookOn()
+		local on = not cur
+		if pass == "secondary" then R.SetLook2(on) else R.SetLook(on) end
+		SPeditor.Notify(on and "#vp_look_on_hint" or "#vp_look_off_hint", 0)
+	end, function()
+		local R = SPeditor.Render
+		return pass == "secondary" and R.LookOn2() or R.LookOn()
+	end)
+	-- both: the camera this viewport shows records its own moves (C.CameraRecords)
+	addVpButton("camrec", L("cam_rec"), "icon16/bullet_red.png", L("cam_rec"), function()
+		local cam = vpCam()
+		if not IsValid(cam) then SPeditor.Notify("#cam_rec_need", 0) return end
+		C.SetCameraRecords(cam, not C.CameraRecords(cam))
+	end, function() return C.CameraRecords(vpCam()) end)
 
+	vpApply()
 	local gear = UI.IconButton(bar, "icon16/cog.png", L("col_settings"), function()
 		local m = SPeditor.UI.Menu()
 		m:AddOption(L("gear_focus"), function() C.FocusSelected() end)
 		m:AddOption(L("cam_settings") .. "…", function() UI.OpenCameraSettings() end)
 		m:AddOption(L("act_render") .. "…", function() UI.OpenRenderDialog() end)
+		-- which helper buttons this viewport shows (the gear itself is always here)
+		local bm = m:AddSubMenu(L("vp_buttons"))
+		for _, d in ipairs(vpButtons) do
+			local id = d.id
+			bm:AddOption(d.label, function()
+				if hidden[id] then hidden[id] = nil else hidden[id] = true end
+				vpSaveHidden(pass, hidden)
+				vpApply()
+			end):SetChecked(not hidden[id])
+		end
 		UI.ExposureMenu(m)
 		if pass == "secondary" then UI.Vp2RefreshMenu(m) end
 		local asp = m:AddSubMenu(L("menu_aspect"))
@@ -669,8 +725,6 @@ function UI.Open()
 		end
 		m:AddOption(L("act_render") .. "…", function() UI.OpenRenderDialog() end):SetIcon("icon16/picture_save.png")
 		m:AddOption(L("rq_title") .. "…", function() UI.OpenRenderQueue() end):SetIcon("icon16/film_go.png")
-		-- b0.2.6: SFM's Export Poster — a still refined pass by pass
-		m:AddOption(L("poster_title") .. "…", function() UI.OpenPoster() end):SetIcon("icon16/picture.png")
 		-- b0.2: SFM's Export Shot List
 		local SAc = SPeditor.Component("saeditor").SA
 		if SAc and SAc.ExportShotList then

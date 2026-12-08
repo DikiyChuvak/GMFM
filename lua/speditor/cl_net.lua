@@ -943,6 +943,9 @@ end
 
 -- Scenes
 function C.SceneSave(name, meta)
+	-- the last slider or bone edit is still in the throttle queue: the server must take it
+	-- before it writes the scene, or the pose saved is the one before the edit
+	C.FlushQueue()
 	if name ~= "autosave" then C.sceneName = SPeditor.SafeName(name) end
 	net.Start(Net.SceneSave)
 	net.WriteString(name)

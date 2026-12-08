@@ -467,6 +467,8 @@ function SA.RenderSequence(opts)
 	job.slow = game.SinglePlayer() and cvSlowFx:GetBool() and hasEffects()
 	if nLive > 0 and not job.slow then SPeditor.Notify("#sa_rnd_fx_live|" .. nLive, 0) end
 	if job.slow then SPeditor.Notify("#sa_rnd_slow", 0) end
+	-- a video always has an opaque background: the transparent picture is a still feature
+	if SPeditor.Render.SetAlphaAllowed then SPeditor.Render.SetAlphaAllowed(false) end
 	SA.rendering = job
 	SA.playing = false
 	SA.Audio.StopAll()
@@ -481,6 +483,10 @@ function SA.StopRender(ok)
 	if not job then return end
 	SA.rendering = nil
 	SPeditor.Render.busy = false
+	-- back to the still tab's rule: transparency is for still pictures only
+	if SPeditor.Render.SetAlphaAllowed then
+		SPeditor.Render.SetAlphaAllowed(not (SPeditor.UI and SPeditor.UI.renderTab == "anim"))
+	end
 	SA.ShowRenderProgress(nil)
 	if job.ts then sendSlow(0) end         -- 0: the game's own time back
 	local path = "garrysmod/data/" .. RENDER_DIR .. "/" .. job.name

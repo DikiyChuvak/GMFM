@@ -42,6 +42,9 @@ end
 -- Preview
 ---------------------------------------------------------------------
 local cvPreview = CreateClientConVar("gmfm_render_preview", "1", true, false)
+-- the picture render is the progressive poster: the Render button refines it pass by pass
+local cvProgressive = CreateClientConVar("gmfm_render_progressive", "1", true, false,
+	"Render the picture progressively (poster passes)")
 
 -- The preview frame is drawn into one of three 5:4 textures and stretched to the
 -- proportions of the final file; which one depends on the panel size. There are only
@@ -82,6 +85,13 @@ SPeditor.Hook("PostRender", "SPeditor.RenderPreview", function()
 	if SPeditor.Export.pending or not cvPreview:GetBool() or not UI.PageShown("render") then return end
 	-- a frame sequence is being rendered: the frame time is not spent on the preview
 	if SPeditor.Render.busy and pv.base then return end
+	-- the picture is being refined by the progressive renderer: show its passes and do not
+	-- re-shoot the scene underneath them
+	local P = SPeditor.Poster
+	if P and P.Busy() and P.job and UI.renderTab == "still" then
+		if P.job.rt then pv.rt = P.job.rt end
+		return
+	end
 
 	local R, FX = SPeditor.Render, SPeditor.FX
 	local camera = pv.camera()
@@ -110,6 +120,38 @@ SPeditor.Hook("PostRender", "SPeditor.RenderPreview", function()
 	local moving = now - (pv.movedAt or 0) < 0.4 or (C.ScenePlaying and C.ScenePlaying())
 	-- a game with frames to spare re-shoots a moving preview every frame (b0.2.4, UI.FrameRateGood)
 	local fastStep = (moving and UI.FrameRateGood and UI.FrameRateGood()) and 0 or PREVIEW_FAST
+
+	-- Transparent background: the same two-picture method as the saved PNG, at preview size,
+	-- drawn over a checkerboard. It is a still-only preview; the Animation tab never gets it.
+	local alphaOn = R.Transparent() and UI.renderTab == "still" and R.AlphaPreview and R.AlphaPreview()
+		and SPeditor.AlphaShot and SPeditor.AlphaShot.Preview
+	if alphaOn then
+		local aw = 640
+		local ah = math.max(1, math.Round(aw / aspect))
+		if ah > 512 then ah = 512; aw = math.max(1, math.Round(ah * aspect)) end
+		local ao = R.AlphaOptions()
+		local akey = string.format("%s|%s|%d|%d|%d|%d|%s", key, place, aw, ah,
+			math.floor(ao.cutoff * 100), math.floor(ao.soft * 100), tostring(ao.spill))
+		local alphaStep = moving and 2 or 1
+		if not pv.alphaMat or pv.alphaKey ~= akey or now >= (pv.alphaNext or 0) then
+			pv.alphaKey = akey
+			pv.alphaNext = now + alphaStep
+			local mat = SPeditor.AlphaShot.Preview(camera, aw, ah)
+			if mat then
+				pv.alphaMat, pv.alphaW, pv.alphaH = mat, aw, ah
+			else
+				-- the map is not in view, or a render is running: keep the last one, and try
+				-- again a little later instead of on every preview update
+				pv.alphaNext = now + 2
+			end
+		end
+		if pv.alphaMat then
+			pv.rt = pv.base
+			return
+		end
+	else
+		pv.alphaMat = nil
+	end
 	-- the depth of field the preview shows: the Render window's (focus on the selection or the middle)
 	-- or the camera's own; the Animation tab shows the video as it will be — with depth of field only
 	-- when the video keeps it (b0.2.4, "Depth of field" of the Animation tab)
@@ -224,6 +266,39 @@ SPeditor.Hook("PostRender", "SPeditor.RenderPreview", function()
 	end
 end)
 
+-- Linux (and any focus loss): a render target that was on screen when the game lost focus came
+-- back black, and the preview kept it (exiting the editor re-created it). Forget the preview's
+-- targets on either side of a focus change, so the first frame back is shot anew.
+local previewFocused = true
+SPeditor.Hook("Think", "SPeditor.RenderFocus", function()
+	local focused = system.HasFocus and system.HasFocus()
+	if focused == nil then return end
+	if focused == previewFocused then return end
+	previewFocused = focused
+	local pv = UI.RenderPreview
+	if pv then
+		pv.base, pv.rt, pv.key, pv.next, pv.soon, pv.samples, pv.lens, pv.engSerial = nil, nil, nil, 0, 0, nil, nil, nil
+	end
+end)
+
+-- the usual transparency checkerboard, so a cut-out background is not confused with black
+local function drawCheckerboard(x, y, w, h)
+	local size = math.max(6, UI.S(12))
+	surface.SetDrawColor(32, 32, 32, 255)
+	surface.DrawRect(x, y, w, h)
+	surface.SetDrawColor(54, 54, 54, 255)
+	local cols = math.ceil(w / size)
+	local rows = math.ceil(h / size)
+	for row = 0, rows - 1 do
+		local py = y + row * size
+		local ph = math.min(size, y + h - py)
+		for col = row % 2, cols - 1, 2 do
+			local px = x + col * size
+			surface.DrawRect(px, py, math.min(size, x + w - px), ph)
+		end
+	end
+end
+
 local function buildPreview(body, getCamera)
 	local side = vgui.Create("DPanel", body)
 	side:Dock(FILL)
@@ -270,8 +345,20 @@ local function buildPreview(body, getCamera)
 	view.Paint = function(_, w, h)
 		surface.SetDrawColor(COL.VIEW_BG)
 		surface.DrawRect(0, 0, w, h)
+		local P = SPeditor.Poster
+		local job = P and P.Busy() and P.job or nil
 		local W, H = C.GetRenderSize()
-		if cvPreview:GetBool() and pv.rt then
+		if job then W, H = job.W, job.H end
+		local alphaView = SPeditor.Render.Transparent() and UI.renderTab == "still"
+			and SPeditor.Render.AlphaPreview and SPeditor.Render.AlphaPreview() and pv.alphaMat
+		if cvPreview:GetBool() and alphaView then
+			local aw, ah = pv.alphaW or W, pv.alphaH or H
+			local ix, iy, iw, ih = C.FitRect(w - 2, h - 2, aw / ah)
+			drawCheckerboard(math.floor(ix) + 1, math.floor(iy) + 1, math.floor(iw), math.floor(ih))
+			surface.SetMaterial(pv.alphaMat)
+			surface.SetDrawColor(255, 255, 255, 255)
+			surface.DrawTexturedRect(math.floor(ix) + 1, math.floor(iy) + 1, math.floor(iw), math.floor(ih))
+		elseif cvPreview:GetBool() and pv.rt then
 			local ix, iy, iw, ih = C.FitRect(w - 2, h - 2, W / H)
 			SPeditor.Render.DrawRT(pv.rt, math.floor(ix) + 1, math.floor(iy) + 1, math.floor(iw), math.floor(ih))
 		else
@@ -284,10 +371,20 @@ local function buildPreview(body, getCamera)
 		surface.DrawOutlinedRect(0, 0, w, h, 1)
 	end
 	view.Think = function()
-		local W, H = C.GetRenderSize()
-		local text = string.format("%d × %d px", W, H)
-		if pv.samples and cvPreview:GetBool() then
-			text = text .. "   ·   " .. string.format(L("render_preview_dof"), pv.samples, GetConVar("gmfm_dof_samples"):GetInt())
+		local P = SPeditor.Poster
+		local job = P and P.Busy() and P.job or nil
+		local text
+		if job then
+			text = string.format(L("poster_progress"), job.W, job.H, job.passes or 0, job.n)
+		else
+			local W, H = C.GetRenderSize()
+			text = string.format("%d × %d px", W, H)
+			if pv.samples and cvPreview:GetBool() then
+				text = text .. "   ·   " .. string.format(L("render_preview_dof"), pv.samples, GetConVar("gmfm_dof_samples"):GetInt())
+			end
+			if SPeditor.Render.Transparent() and UI.renderTab == "still" and pv.alphaMat then
+				text = text .. "   ·   " .. L("render_alpha_preview_note")
+			end
 		end
 		if note.SPText ~= text then
 			note.SPText = text
@@ -766,9 +863,32 @@ function UI.OpenRenderDialog(cam)
 		if inAnim() then
 			if not ctx.animated() then SPeditor.Notify("#render_no_anim", 1) return end
 			SPeditor.Export.Render({ camera = ctx.getAnimCamera and ctx.getAnimCamera() or camera, name = name })
+		elseif SPeditor.Render.Transparent() and SPeditor.AlphaShot then
+			-- the Steam format takes the transparent result to the Steam library too: the local
+			-- PNG keeps its alpha, the screenshot is shown over black
+			local steam = GetConVar("gmfm_render_format"):GetString() == "steam"
+			SPeditor.AlphaShot.Render({ camera = camera, name = name, steam = steam })
 		else
-			SPeditor.Export.Render({ camera = camera, name = name })
+			local P = SPeditor.Poster
+			local steam = GetConVar("gmfm_render_format"):GetString() == "steam"
+			if cvProgressive:GetBool() and not steam and P then
+				if P.Busy() then P.Stop() else P.Start(camera, name) end
+			else
+				SPeditor.Export.Render({ camera = camera, name = name })
+			end
 		end
+	end
+
+	local savePic = vgui.Create("DButton", btns)
+	savePic:Dock(LEFT)
+	savePic:DockMargin(4, 5, 4, 5)
+	savePic:SetWide(UI.S(110))
+	savePic:SetText("  " .. L("poster_save"))
+	savePic:SetIcon("icon16/disk.png")
+	UI.StyleButton(savePic, nil, 3)
+	savePic:SetVisible(false)
+	savePic.DoClick = function()
+		if SPeditor.Poster then SPeditor.Poster.Save() end
 	end
 
 	-- whether the button can be pressed is decided here, for the tab shown (b0.2.2): it was
@@ -777,8 +897,25 @@ function UI.OpenRenderDialog(cam)
 	-- tab too until the editor was opened again (reports from the Workshop). The row does it, not
 	-- the button: a disabled button gets no Think and would never come back on (measured)
 	btns.Think = function()
+		local P = SPeditor.Poster
+		local steam = GetConVar("gmfm_render_format"):GetString() == "steam"
+		local alpha = SPeditor.Render.Transparent()
+		local busy = tab == "still" and cvProgressive:GetBool() and not steam and not alpha and P and P.Busy()
 		local on = not inAnim() or not ctx.canRender or ctx.canRender()
 		if go:IsEnabled() ~= on then go:SetEnabled(on) end
+		local text = inAnim() and L("render_go_anim") or (busy and L("poster_stop") or L("act_render"))
+		if go.SPText ~= text then
+			go.SPText = text
+			go:SetText("  " .. text)
+		end
+		local icon = inAnim() and "icon16/film_save.png" or (busy and "icon16/control_stop.png" or "icon16/picture_save.png")
+		if go.SPIcon ~= icon then
+			go.SPIcon = icon
+			go:SetIcon(icon)
+		end
+		local showSave = tab == "still" and cvProgressive:GetBool() and not steam and not alpha and P and P.job and P.job.rt
+		showSave = showSave and true or false
+		if savePic:IsVisible() ~= showSave then savePic:SetVisible(showSave) end
 	end
 
 	local close = vgui.Create("DButton", btns)
@@ -1068,6 +1205,10 @@ function UI.OpenRenderDialog(cam)
 	end
 	-- the mode is also switched from the "Addon shaders" window
 	engBox.Think = function(s)
+		-- the progressive render is the editor's own passes; the engine frame is the one-shot
+		local prog = cvProgressive:GetBool()
+		if prog and R.EngineMode() then R.SetEngineMode(false) end
+		if s:IsEnabled() == prog then s:SetEnabled(not prog) end
 		if s:GetChecked() ~= R.EngineMode() and RealTime() > (s.SPHold or 0) then s:SetChecked(R.EngineMode()) end
 	end
 
@@ -1125,6 +1266,177 @@ function UI.OpenRenderDialog(cam)
 		RunConsoleCommand("gmfm_render_quality", tostring(math.floor(v)))
 	end)
 
+	-- The picture render is the progressive poster (it was a window of its own): the Render
+	-- button refines the still pass by pass, Stop keeps the passes done and Save writes the
+	-- picture at any pass. The size, aspect, camera and format are the ones above.
+	local progRows = {}
+	local prog = vgui.Create("DCheckBoxLabel", stillBottom)
+	prog:Dock(TOP)
+	prog:DockMargin(8, 10, 8, 0)
+	prog:SetText(L("poster_title"))
+	prog:SetTextColor(COL.TEXT)
+	prog:SetTooltip(L("render_progressive_tip"))
+	prog:SetValue(cvProgressive:GetBool() and 1 or 0)
+	local pp = row(stillBottom, L("render_progressive_passes"))
+	pp:Dock(TOP)
+	progRows[#progRows + 1] = pp
+	local passBox = vgui.Create("DComboBox", pp)
+	passBox:Dock(FILL)
+	styleCombo(passBox)
+	local curPasses = GetConVar("gmfm_poster_samples"):GetInt()
+	for _, n in ipairs(SPeditor.Poster.SAMPLES or { 16, 32, 64, 128, 256, 512 }) do
+		passBox:AddChoice(n .. " " .. L("poster_passes"), n, n == curPasses)
+	end
+	passBox.OnSelect = function(_, _, _, data) RunConsoleCommand("gmfm_poster_samples", tostring(data)) end
+
+	local auto = UI.Check(stillBottom, L("poster_autosave"), GetConVar("gmfm_poster_autosave"):GetBool(), function(v)
+		RunConsoleCommand("gmfm_poster_autosave", v and "1" or "0")
+	end)
+	auto:DockMargin(8, 6, 8, 0)
+	progRows[#progRows + 1] = auto
+	local elems = UI.Check(stillBottom, L("poster_elements"), GetConVar("gmfm_render_elements"):GetBool(), function(v)
+		RunConsoleCommand("gmfm_render_elements", v and "1" or "0")
+	end)
+	elems:DockMargin(8, 2, 8, 0)
+	progRows[#progRows + 1] = elems
+	local blur = UI.Slider(stillBottom, L("poster_mblur"), 0, 16, 0, GetConVar("gmfm_render_mblur"):GetInt(), function(v)
+		RunConsoleCommand("gmfm_render_mblur", tostring(math.floor(v)))
+	end)
+	progRows[#progRows + 1] = blur
+
+	local function updateProgressive(on)
+		if on == nil then on = cvProgressive:GetBool() end
+		for _, p in ipairs(progRows) do p:SetVisible(on) end
+		if on and SPeditor.Render.EngineMode() then SPeditor.Render.SetEngineMode(false) end
+		engBox:SetEnabled(not on)
+	end
+	prog.OnChange = function(_, v)
+		RunConsoleCommand("gmfm_render_progressive", v and "1" or "0")
+		updateProgressive(v and true or false)
+		if preview then preview.next = 0 end
+	end
+	updateProgressive()
+	-- the Poster menu item and the gmfm_poster command open this tab with the progressive render on
+	win.SPSetProgressive = function(on)
+		RunConsoleCommand("gmfm_render_progressive", on and "1" or "0")
+		prog:SetValue(on and 1 or 0)
+		updateProgressive(on and true or false)
+		if preview then preview.next = 0 end
+	end
+
+	-- A Steam screenshot is taken from the one-shot render (its screen shot is the engine's):
+	-- the progressive passes are not available with it. The choice comes back with PNG or JPEG.
+	local posterWanted = cvProgressive:GetBool()
+	-- a Steam screenshot is the one-shot render (the engine's own screen shot): the passes are
+	-- off while that format is chosen; the picture comes back with PNG or JPEG
+	prog.Think = function(s)
+		local steam = GetConVar("gmfm_render_format"):GetString() == "steam"
+		local alpha = SPeditor.Render.Transparent()
+		if steam or alpha then
+			if s:GetChecked() then s:SetValue(0) end
+			if s:IsEnabled() then s:SetEnabled(false) end
+			s:SetTooltip(L(alpha and "render_progressive_alpha" or "render_progressive_steam"))
+		else
+			if not s:IsEnabled() then s:SetEnabled(true) end
+			s:SetTooltip(L("render_progressive_tip"))
+		end
+	end
+	local function posterFormat()
+		local steam = GetConVar("gmfm_render_format"):GetString() == "steam"
+		local alpha = SPeditor.Render.Transparent()
+		if steam or alpha then
+			if prog:GetChecked() then posterWanted = true end
+			if prog:GetChecked() then prog:SetValue(0) end
+			RunConsoleCommand("gmfm_render_progressive", "0")
+			prog:SetEnabled(false)
+			prog:SetTooltip(L(alpha and "render_progressive_alpha" or "render_progressive_steam"))
+			updateProgressive(false)
+		else
+			prog:SetEnabled(true)
+			prog:SetTooltip(L("render_progressive_tip"))
+			if posterWanted and not prog:GetChecked() then
+				prog:SetValue(1)
+				RunConsoleCommand("gmfm_render_progressive", "1")
+				updateProgressive(true)
+			end
+		end
+	end
+	local pickFormat = fmtBox.OnSelect
+	fmtBox.OnSelect = function(...)
+		pickFormat(...)
+		timer.Simple(0.05, posterFormat)
+	end
+	timer.Simple(0.05, posterFormat)
+
+	-- The transparent background is a one-shot PNG from the AlphaShot method (two pictures,
+	-- the map black and white): it is not a progressive render, and the passes are off. The
+	-- edges and the preview are its own settings; a video always stays opaque.
+	local alphaRows = {}
+	local function updateAlphaRows(on)
+		for _, p in ipairs(alphaRows) do p:SetVisible(on) end
+		if stillBottom.InvalidateLayout then stillBottom:InvalidateLayout(true) end
+	end
+	local function alphaRefresh()
+		if preview then
+			preview.alphaMat, preview.alphaKey, preview.alphaNext, preview.next = nil, nil, 0, 0
+		end
+	end
+	local function alphaRefreshSoon() timer.Simple(0.05, alphaRefresh) end
+	local alpha = UI.Check(stillBottom, L("poster_alpha"), GetConVar("gmfm_render_alpha"):GetBool(), function(v)
+		RunConsoleCommand("gmfm_render_alpha", v and "1" or "0")
+		timer.Simple(0.05, posterFormat)
+		updateAlphaRows(v)
+		alphaRefresh()
+	end)
+	alpha:DockMargin(8, 6, 8, 0)
+	alpha:SetTooltip(L("render_alpha_tip"))
+
+	-- (r1.2.1) more than on/off: a cutoff drops the faint map pixels, the softness makes the
+	-- edge ramp wider (the default 0/0 is the exact linear difference), and the colour can be
+	-- kept unpremultiplied. The preview shows the result over a checkerboard.
+	local alphaNote = vgui.Create("DLabel", stillBottom)
+	alphaNote:Dock(TOP)
+	alphaNote:DockMargin(20, 0, 8, 2)
+	alphaNote:SetFont("SPeditor.Small")
+	alphaNote:SetTextColor(COL.DIM)
+	alphaNote:SetWrap(true)
+	alphaNote:SetAutoStretchVertical(true)
+	alphaNote:SetText(L("render_alpha_still_only"))
+	alphaRows[#alphaRows + 1] = alphaNote
+
+	local cutoff = UI.Slider(stillBottom, L("render_alpha_cutoff"), 0, 90, 0,
+		GetConVar("gmfm_render_alpha_cutoff"):GetInt(), function(v)
+			RunConsoleCommand("gmfm_render_alpha_cutoff", tostring(math.floor(v)))
+			alphaRefreshSoon()
+		end)
+	cutoff:SetTooltip(L("render_alpha_cutoff_tip"))
+	alphaRows[#alphaRows + 1] = cutoff
+
+	local soft = UI.Slider(stillBottom, L("render_alpha_soft"), 0, 100, 0,
+		GetConVar("gmfm_render_alpha_soft"):GetInt(), function(v)
+			RunConsoleCommand("gmfm_render_alpha_soft", tostring(math.floor(v)))
+			alphaRefreshSoon()
+		end)
+	soft:SetTooltip(L("render_alpha_soft_tip"))
+	alphaRows[#alphaRows + 1] = soft
+
+	local spill = UI.Check(stillBottom, L("render_alpha_spill"), GetConVar("gmfm_render_alpha_spill"):GetBool(), function(v)
+		RunConsoleCommand("gmfm_render_alpha_spill", v and "1" or "0")
+		alphaRefreshSoon()
+	end)
+	spill:DockMargin(20, 2, 8, 0)
+	spill:SetTooltip(L("render_alpha_spill_tip"))
+	alphaRows[#alphaRows + 1] = spill
+
+	local alphaShow = UI.Check(stillBottom, L("render_alpha_preview"), GetConVar("gmfm_render_alpha_preview"):GetBool(), function(v)
+		RunConsoleCommand("gmfm_render_alpha_preview", v and "1" or "0")
+		alphaRefreshSoon()
+	end)
+	alphaShow:DockMargin(20, 2, 8, 0)
+	alphaShow:SetTooltip(L("render_alpha_preview_tip"))
+	alphaRows[#alphaRows + 1] = alphaShow
+	updateAlphaRows(alpha:GetChecked())
+
 	-- File name
 	local rn = row(body, L("render_filename"))
 	nameBox = vgui.Create("DTextEntry", rn)
@@ -1150,6 +1462,9 @@ function UI.OpenRenderDialog(cam)
 		if t == "anim" and not ctx.animated then t = "still" end
 		tab = t
 		UI.renderTab = t
+		-- a transparent background is a still-picture feature: an animation always has an
+		-- opaque background, and its preview shows the normal frame
+		if SPeditor.Render.SetAlphaAllowed then SPeditor.Render.SetAlphaAllowed(t == "still") end
 		stillTop:SetVisible(t == "still")
 		stillBottom:SetVisible(t == "still")
 		animHost:SetVisible(t == "anim")
@@ -1170,5 +1485,10 @@ function UI.OpenRenderDialog(cam)
 		-- open (interface rebuild on a theme change) — its state is left alone
 		if UI.RenderWin == s then UI.RenderWin = nil end
 		if UI.RenderPreview == preview then UI.RenderPreview = nil end
+		-- a window closed on the Animation tab must not leave still renders opaque
+		local SA = SPeditor.Component("saeditor").SA
+		if SPeditor.Render.SetAlphaAllowed and not (SA and SA.rendering) then
+			SPeditor.Render.SetAlphaAllowed(true)
+		end
 	end
 end

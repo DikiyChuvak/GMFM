@@ -24,11 +24,32 @@ local R = SPeditor.Render
 local C = SPeditor.Client
 local L = SPeditor.L
 
--- (r1.0) a transparent background for posters and renders: the clear of the render target
--- has alpha 0 and PNG capture keeps it, so the picture can be composited in an editor
+-- (r1.0) a transparent background for still pictures only. The clear of the render target has
+-- alpha 0 and the PNG capture keeps it; an animation always renders on an opaque background,
+-- so the flag is off while a video frame is shot (cl_export.lua, the Render window's tabs).
 local cvAlpha = CreateClientConVar("gmfm_render_alpha", "0", true, false,
-	"GM:FM renders: transparent background (PNG only)", 0, 1)
-function R.Transparent() return cvAlpha:GetBool() end
+	"GM:FM renders: transparent background (still pictures only)", 0, 1)
+local cvAlphaCutoff = CreateClientConVar("gmfm_render_alpha_cutoff", "0", true, false,
+	"GM:FM transparent background: edge cutoff, percent of the map difference", 0, 90)
+local cvAlphaSoft = CreateClientConVar("gmfm_render_alpha_soft", "0", true, false,
+	"GM:FM transparent background: edge softness, percent (0 keeps hard edges)", 0, 100)
+local cvAlphaSpill = CreateClientConVar("gmfm_render_alpha_spill", "1", true, false,
+	"GM:FM transparent background: clean the colour at soft edges", 0, 1)
+local cvAlphaPreview = CreateClientConVar("gmfm_render_alpha_preview", "1", true, false,
+	"GM:FM transparent background: show the result over a checkerboard in the render preview", 0, 1)
+local alphaAllowed = true
+-- called as the Render window switches tabs and as a video frame is shot
+function R.SetAlphaAllowed(on) alphaAllowed = on and true or false end
+function R.AlphaAllowed() return alphaAllowed end
+function R.Transparent() return alphaAllowed and cvAlpha:GetBool() end
+function R.AlphaPreview() return cvAlphaPreview:GetBool() end
+function R.AlphaOptions()
+	return {
+		cutoff = math.Clamp(cvAlphaCutoff:GetInt(), 0, 90) / 100,
+		soft = math.Clamp(cvAlphaSoft:GetInt(), 0, 100) / 100,
+		spill = cvAlphaSpill:GetBool(),
+	}
+end
 
 -- The viewport frame is drawn into a texture as big as the screen (at least 1280 x 1024). A fixed
 -- 1280 x 1024 one was stretched over big viewports on 1440p / 4K screens, and small far objects
@@ -368,11 +389,13 @@ local BUSY_INTERVAL = 0.5
 -- in PostRender (R.Viewport only asks for them and shows the last one); the helper graphics
 -- (gizmo, skeleton) are not in them.
 local cvLook = CreateClientConVar("gmfm_vp_look", "0", true, false)
+local cvLook2 = CreateClientConVar("gmfm_vp_look2", "0", true, false)
 local LOOK_FAST_PASSES = 4       -- depth of field / soft shadow passes of the light version
 local LOOK_REST = 0.3            -- s without changes before the full frame
-local look = { }
+local look, look2 = { }, { }
 
 function R.LookOn() return cvLook:GetBool() end
+function R.LookOn2() return cvLook2:GetBool() end
 -- (b0.2.6 round 7, as SFM) the Clip Editor of the timeline shows the Primary Viewport as the render
 -- makes it and refines it at rest (C.ClipEditor, cl_saeditor_ui.lua: nothing is moved there); the
 -- Motion and Graph editors show the quick picture (one pass of the occlusion: grainy)
@@ -380,25 +403,48 @@ local function lookOn() return cvLook:GetBool() or (C.ClipEditor ~= nil and C.Cl
 R.LookActive = lookOn
 function R.SetLook(on)
 	RunConsoleCommand("gmfm_vp_look", on and "1" or "0")
-	look.rt, look.full = nil, nil
+	look.rt, look.full, look.sig = nil, nil, nil
 end
 
+function R.SetLook2(on)
+	RunConsoleCommand("gmfm_vp_look2", on and "1" or "0")
+	look2.rt, look2.full, look2.sig = nil, nil, nil
+end
+
+-- A focus loss (alt+tab) can take the render target the Render look keeps: it came back black
+-- until the editor was closed. Forget it and shoot the frame again when the game is focused.
+local lookFocused = true
+SPeditor.Hook("Think", "SPeditor.LookFocus", function()
+	local focused = system.HasFocus and system.HasFocus()
+	if focused == nil then return end
+	if focused == lookFocused then return end
+	lookFocused = focused
+	look.rt, look.full, look.fullAt, look.prog, look.sig = nil, nil, nil, nil, nil
+	look2.rt, look2.full, look2.fullAt, look2.prog, look2.sig = nil, nil, nil, nil, nil
+	look.changed, look2.changed = RealTime(), RealTime()
+end)
+
 -- anything that changes the picture without moving the view: edits, undo, keys, the frame
-local function lookDirty() look.changed = RealTime() end
+local function lookDirty() look.changed, look2.changed = RealTime(), RealTime() end
 SPeditor.Hook("SPeditor_HistoryPushed", "SPeditor.ViewportLook", lookDirty)
 SPeditor.Hook("SPeditor_HistoryStep", "SPeditor.ViewportLook", lookDirty)
 SPeditor.Hook("SAeditor_Changed", "SPeditor.ViewportLook", lookDirty)
 
-local function shootLook()
-	local req = look.req
-	look.req = nil
-	if not req or not lookOn() or not C.active or C.hideUI or C.exporting or R.busy then return end
+local function shootLook(state, pass)
+	local req = state.req
+	state.req = nil
+	if not req then return end
+	if pass == "secondary" then
+		if not cvLook2:GetBool() then return end
+	elseif not lookOn() then return end
+	if not C.active or C.hideUI or C.exporting or R.busy then return end
 	if SPeditor.Export and SPeditor.Export.pending then return end
 	local FX = SPeditor.FX
 	local src = req.src
 	local W, H = C.GetRenderSize()
-	local aspect = W / H
-	local VP_W, VP_H = vpSize()
+	local aspect = req.aspect or (W / H)
+	local VP_W, VP_H = req.vw, req.vh
+	if not VP_W or not VP_H then VP_W, VP_H = vpSize() end
 	-- (b0.2.6) in steps of 64 pixels: the game never frees a render target, and every width the
 	-- viewport passed through while a splitter was dragged made a set of them for itself
 	local pw = math.Clamp(math.max(math.floor(math.min(req.iw, W) / 64) * 64, 64), 16, VP_W)
@@ -412,10 +458,10 @@ local function shootLook()
 	local o, a = src.origin, src.angles
 	local sig = string.format("%.1f %.1f %.1f %.2f %.2f %.2f %.2f %d %s %s %.2f", o.x, o.y, o.z, a.p, a.y, a.r, src.fov, pw,
 		tostring(C.SceneTime and C.SceneTime() or 0), tostring(src.ent), vscale)
-	if sig ~= look.sig then look.sig, look.changed = sig, now end
+	if sig ~= state.sig then state.sig, state.changed = sig, now end
 	local busy = (C.ScenePlaying and C.ScenePlaying()) or input.IsMouseDown(MOUSE_LEFT) or input.IsMouseDown(MOUSE_RIGHT)
-	if busy then look.changed = now end
-	local resting = now - (look.changed or 0) >= LOOK_REST
+	if busy then state.changed = now end
+	local resting = now - (state.changed or 0) >= LOOK_REST
 	-- while the picture moves a lower viewport resolution is drawn (the setting in Appearance →
 	-- Performance); the full frame at rest keeps the full one
 	if not resting and vscale < 0.999 then
@@ -424,7 +470,7 @@ local function shootLook()
 		pw, ph = lookLadder(pw, ph, VP_W, VP_H)
 	end
 	-- the full frame is shot once per rest
-	if resting and look.full and look.fullAt and look.fullAt >= look.changed then return end
+	if resting and state.full and state.fullAt and state.fullAt >= state.changed then return end
 
 	-- "Engine frame": the engine shoots the view with the addon shaders (SSAO / HBAO of
 	-- GShader Library, bloom, SMAA…), as the render does in this mode; no depth of field then
@@ -443,11 +489,11 @@ local function shootLook()
 			local own = FX and FX.DOF(fx)
 			if own then dof = own end
 		end
-		local lkey = dof and string.format("%s|%d|%.2f|%.1f", tostring(look.changed), pw, dof.aperture, dof.focus) or nil
-		local lens = E.info and E.info.owner == look and E.serial ~= look.engSerial and E.info.lens
+		local lkey = dof and string.format("%s|%d|%.2f|%.1f", tostring(state.changed), pw, dof.aperture, dof.focus) or nil
+		local lens = E.info and E.info.owner == look and E.serial ~= state.engSerial and E.info.lens
 		if lens then
-			look.engSerial = E.serial
-			if look.lens and lens.key == look.lens.key and lens.pass == look.lens.done + 1 then
+			state.engSerial = E.serial
+			if state.lens and lens.key == state.lens.key and lens.pass == state.lens.done + 1 then
 				local ok, rt = pcall(function()
 					local cut = R.EngineLensToRT(pw, ph, aspect)
 					if not cut then return nil end
@@ -455,44 +501,44 @@ local function shootLook()
 					return R.ApplyFX(R.LensAccumulated(pw, ph), fx, pw, ph, aspect)
 				end)
 				if ok and rt then
-					look.lens.done = lens.pass
-					local own_rt = getRT("vplook_" .. pw .. "x" .. ph, pw, ph)
+					state.lens.done = lens.pass
+					local own_rt = getRT((pass == "secondary" and "vplook2_" or "vplook_") .. pw .. "x" .. ph, pw, ph)
 					R.Copy(rt, own_rt)
-					look.rt, look.w, look.h = own_rt, pw, ph
-					look.full = look.lens.done >= look.lens.n
-					if look.full then look.fullAt = now end
+					state.rt, state.w, state.h = own_rt, pw, ph
+					state.full = state.lens.done >= state.lens.n
+					if state.full then state.fullAt = now end
 				end
 			end
-		elseif E.info and E.info.owner == look and E.serial ~= look.engSerial then
-			look.engSerial = E.serial
+		elseif E.info and E.info.owner == look and E.serial ~= state.engSerial then
+			state.engSerial = E.serial
 			local ok, rt = pcall(function()
 				local base = R.EngineToRT(pw, ph, aspect)
 				return base and R.ApplyFX(base, fx, pw, ph, aspect)
 			end)
 			if ok and rt then
-				local own_rt = getRT("vplook_" .. pw .. "x" .. ph, pw, ph)
+				local own_rt = getRT((pass == "secondary" and "vplook2_" or "vplook_") .. pw .. "x" .. ph, pw, ph)
 				R.Copy(rt, own_rt)
-				look.rt, look.w, look.h = own_rt, pw, ph
+				state.rt, state.w, state.h = own_rt, pw, ph
 				-- a few frames after the rest: effects that settle over frames have settled
-				look.engRest = E.info.rest and (look.engRest or 0) + 1 or 0
-				look.full = look.engRest >= 3
-				if look.full then look.fullAt = now end
+				state.engRest = E.info.rest and (state.engRest or 0) + 1 or 0
+				state.full = state.engRest >= 3
+				if state.full then state.fullAt = now end
 			end
 		end
 		if dof then
-			if not look.lens or look.lens.key ~= lkey then
-				look.lens = { key = lkey, done = 0, n = math.min(math.floor(dof.samples or 32), 64), dof = dof }
+			if not state.lens or state.lens.key ~= lkey then
+				state.lens = { key = lkey, done = 0, n = math.min(math.floor(dof.samples or 32), 64), dof = dof }
 			end
-			if look.lens.done < look.lens.n and not E.want and not E.cur then
+			if state.lens.done < state.lens.n and not E.want and not E.cur then
 				local base = R.FXSource(src, fx)
-				local l = R.EngineLens(look.lens.dof, look.lens.done + 1, look.lens.n, pw, ph, base.fov)
-				l.pass, l.key = look.lens.done + 1, lkey
+				local l = R.EngineLens(state.lens.dof, state.lens.done + 1, state.lens.n, pw, ph, base.fov)
+				l.pass, l.key = state.lens.done + 1, lkey
 				R.RequestEngineFrame(R.EngineLensSource(base, l), { fullbright = C.fullbright or GetConVar("gmfm_render_fullbright"):GetBool(),
 					aspect = aspect, owner = look, lens = l })
 			end
 			return
 		end
-		look.lens = nil
+		state.lens = nil
 		if not E.want and not E.cur then
 			R.RequestEngineFrame(R.FXSource(src, fx), { fullbright = C.fullbright or GetConVar("gmfm_render_fullbright"):GetBool(),
 				aspect = aspect, owner = look })
@@ -512,10 +558,10 @@ local function shootLook()
 		if GetConVar("gmfm_render_ss"):GetBool() and pw <= 960 then opts.ss = 2 end
 		-- refined pass by pass while it rests, as SFM's viewport (b0.2.6): before, the whole
 		-- frame was shot in one game frame and the editor stood still for it
-		if not look.prog or look.prog.at ~= look.changed or look.prog.w ~= pw then
-			look.prog = { key = "look", step = 4, at = look.changed, w = pw }
+		if not state.prog or state.prog.at ~= state.changed or state.prog.w ~= pw then
+			state.prog = { key = "look", step = 4, at = state.changed, w = pw }
 		end
-		opts.progress = look.prog
+		opts.progress = state.prog
 	else
 		-- a few depth of field passes are a few sharp copies of the frame side by side (ghosts),
 		-- not a blur: the light version is sharp, the full frame at rest has the depth of field
@@ -531,17 +577,17 @@ local function shootLook()
 	C.hideUI, C.exporting = prevHide, prevExp
 	if not ok then
 		ErrorNoHalt("[GM:FM] render look: " .. tostring(rt) .. "\n")
-		look.rt = nil
+		state.rt = nil
 		return
 	end
 	-- its own texture: the render and the preview reuse the ones it was shot in
-	local own_rt = getRT("vplook_" .. pw .. "x" .. ph, pw, ph)
+	local own_rt = getRT((pass == "secondary" and "vplook2_" or "vplook_") .. pw .. "x" .. ph, pw, ph)
 	R.Copy(rt, own_rt)
-	look.rt, look.w, look.h = own_rt, pw, ph
+	state.rt, state.w, state.h = own_rt, pw, ph
 	-- full once every pass is in (a frame without passes is full at once)
 	local pr = opts.progress
-	look.full = resting and (not pr or not pr.i or pr.done) or false
-	if look.full then look.fullAt = now end
+	state.full = resting and (not pr or not pr.i or pr.done) or false
+	if state.full then state.fullAt = now end
 	return true
 end
 
@@ -549,9 +595,10 @@ SPeditor.Hook("PostRender", "SPeditor.ViewportLook", function()
 	-- already shot in this frame's RenderScene (R.EarlyPrimary below)
 	if look.early then
 		look.early = nil
-		return
+	else
+		shootLook(look, "primary")
 	end
-	shootLook()
+	shootLook(look2, "secondary")
 end)
 
 function R.Viewport(src, w, h, pass, frozen)
@@ -563,7 +610,7 @@ function R.Viewport(src, w, h, pass, frozen)
 	src = C.FrameSource(src, iw / ih, pass)
 	if pass == "primary" then primaryAt = RealTime() end
 	if pass == "primary" and lookOn() and not R.busy then
-		look.req = { src = src, iw = iw }
+		look.req = { src = src, iw = iw, vw = w, vh = h, aspect = iw / ih }
 		if look.rt then
 			-- the finished frame has no helpers: they are drawn over a copy of it
 			local over = getRT("vplookh_" .. look.w .. "x" .. look.h, look.w, look.h)
@@ -578,6 +625,24 @@ function R.Viewport(src, w, h, pass, frozen)
 			R.DrawRT(over, ix, iy, iw, ih)
 			draw.SimpleTextOutlined(L(look.full and "vp_look_full" or "vp_look_fast"), "SPeditor.Small", ix + iw - 8, iy + 6,
 				look.full and Color(140, 220, 140) or Color(230, 190, 90), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP, 1, color_black)
+			return ix, iy, iw, ih
+		end
+	end
+	if pass == "secondary" and cvLook2:GetBool() and not R.busy then
+		look2.req = { src = src, iw = iw, vw = w, vh = h, aspect = iw / ih }
+		if look2.rt then
+			local over = getRT("vplook2h_" .. look2.w .. "x" .. look2.h, look2.w, look2.h)
+			R.Copy(look2.rt, over)
+			render.PushRenderTarget(over)
+			render.ClearDepth()
+			local oldPass = C.vpPass
+			C.vpPass = "secondary"
+			R.DrawHelpers(src, look2.w, look2.h)
+			C.vpPass = oldPass
+			render.PopRenderTarget()
+			R.DrawRT(over, ix, iy, iw, ih)
+			draw.SimpleTextOutlined(L(look2.full and "vp_look_full" or "vp_look_fast"), "SPeditor.Small", ix + iw - 8, iy + 6,
+				look2.full and Color(140, 220, 140) or Color(230, 190, 90), TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP, 1, color_black)
 			return ix, iy, iw, ih
 		end
 	end

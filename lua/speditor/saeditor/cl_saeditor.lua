@@ -506,6 +506,24 @@ local function motionSel(frame)
 end
 SA.MotionSel = motionSel
 
+-- A limb moved by IK turns its root and middle bones, not only the selected bone. A key of
+-- the selected bone alone leaves those to the next key, and that key's bend shows from the
+-- first frame on: the first pose seems to be gone. In the move mode (the "- pos" row) the key
+-- of a limb takes its IK chain too, so every key holds the whole limb.
+local function addBoneKeyParts(ent, bone, list, seen)
+	local function add(b)
+		local p = SA.BoneParts(ent, b)
+		for part in string.gmatch(p or "", "[^,]+") do
+			if not seen[part] then seen[part] = true list[#list + 1] = part end
+		end
+	end
+	add(bone)
+	if not (C.gizmo and C.gizmo.mode == "move") or C.gizmo.stretch then return end
+	if not (C.gizmo.ik or C.RigOn()) or not SPeditor.Rig then return end
+	local root, mid = SPeditor.Rig.ChainFor(ent, bone, C.IsRagdoll(ent))
+	if root then add(root) add(mid) end
+end
+
 -- ents — list of objects (the selection by default), frame — the current one by default;
 -- parts — a bone key of these parts ("p3,b14", SA.BoneParts) for every object of the list
 function SA.SetKey(ents, frame, quiet, parts)
@@ -514,10 +532,7 @@ function SA.SetKey(ents, frame, quiet, parts)
 	if not ents and not parts and SA.BoneKeysOn() then
 		local list, seen = {}, {}
 		for _, b in ipairs(C.SelectedBones()) do
-			local p = SA.BoneParts(C.selected, b)
-			for part in string.gmatch(p or "", "[^,]+") do
-				if not seen[part] then seen[part] = true list[#list + 1] = part end
-			end
+			addBoneKeyParts(C.selected, b, list, seen)
 		end
 		parts = #list > 0 and table.concat(list, ",") or nil
 		if parts then ents = { C.selected } end

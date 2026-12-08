@@ -55,3 +55,11 @@ Garry's Mod (Creative Commons Attribution 2.5).
 
 Garry's Mod is a product of Facepunch Studios; Source Filmmaker and Half-Life are products
 of Valve Corporation.
+
+## Transparent still render (AlphaShot method)
+
+The two-picture transparency method and the PNG writer in `lua/speditor/cl_alphashot.lua`
+are adapted from the [AlphaShot](https://steamcommunity.com/sharedfiles/filedetails/?id=3848815960)
+addon by **StrawWagen**. The method — the map drawn black and white, the difference used as
+alpha — and the PNG/compression code belong to its author; GM:FM uses them for the Picture
+render's transparent background.

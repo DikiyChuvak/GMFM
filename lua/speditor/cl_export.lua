@@ -381,6 +381,10 @@ function SPeditor.Export.ToSteam(path)
 		SPeditor.Notify(L("render_steam_failed"), 1)
 		return false
 	end
+	-- a transparent PNG (the AlphaShot result) is shown over the black screen by its alpha
+	mat:SetInt("$translucent", 1)
+	mat:SetInt("$vertexalpha", 1)
+	mat:SetInt("$alphatest", 0)
 	local tex = mat:GetTexture("$basetexture")
 	local iw, ih = tex and tex:Width() or ScrW(), tex and tex:Height() or ScrH()
 	local n = 0

@@ -1303,7 +1303,12 @@ function S.SyncSubMats(ent)
 		look.submats = next(cur) and cur or nil
 		changed = true
 	end
-	if changed then ent.SPeditor_Look = next(look) ~= nil and look or nil end
+	if changed then
+		-- the key that applied the last look no longer describes the object: the next
+		-- evaluation must put its own materials back (and clear a slot it does not set)
+		ent.SA_LookSig = nil
+		ent.SPeditor_Look = next(look) ~= nil and look or nil
+	end
 end
 
 function S.CaptureLook(ent)
@@ -1655,7 +1660,10 @@ end
 -- Besides numbers a pose stores the NAMES of bones and flexes (names): with them a pose
 -- can be applied to another model with the same skeleton where the numbers differ.
 function S.CapturePose(ent)
-	local pose = { phys = {}, bones = {}, flex = {}, model = ent:GetModel(), names = { phys = {}, bones = {}, flex = {} } }
+	-- flexHome: a slider the pose leaves out stays at the face the model came with. Scenes and
+	-- poses saved before r1.2 have no such field and meant the old rest (every two-sided slider
+	-- at its middle), so an empty face there must not turn into the model's bottom-of-range home.
+	local pose = { phys = {}, bones = {}, flex = {}, flexHome = true, model = ent:GetModel(), names = { phys = {}, bones = {}, flex = {} } }
 
 	if S.IsRagdoll(ent) then
 		local root = ent:GetPhysicsObjectNum(0)
@@ -1686,7 +1694,16 @@ function S.CapturePose(ent)
 
 	for i = 0, ent:GetFlexNum() - 1 do
 		local w = SPeditor.FlexGet(ent, i)
-		if math.abs(w) > 0.001 then
+		-- a slider at zero is a real value too: on a two-sided TF2 slider the model's home is
+		-- the bottom (-1), so dropping 0 saved the crooked home face instead of the set one
+		local home = ent.SPeditor_FlexHome and ent.SPeditor_FlexHome[i]
+		local changed
+		if home ~= nil then
+			changed = math.abs(ent:GetFlexWeight(i) - home) > 1e-4
+		else
+			changed = math.abs(w) > 0.001
+		end
+		if changed then
 			pose.flex[tostring(i)] = math.Round(w, 4)
 			pose.names.flex[tostring(i)] = ent:GetFlexName(i)
 		end
@@ -1810,17 +1827,23 @@ function S.ApplyPose(ent, pose)
 	end
 
 	if type(pose.flex) == "table" then
-		-- sliders the key does not hold stay at the face the model came with (a TF2 mercenary's
-		-- two-sided sliders rest at the bottom, not at zero)
-		if ent.SPeditor_FlexHome then
-			for i, w in pairs(ent.SPeditor_FlexHome) do ent:SetFlexWeight(i, w) end
-		else
-			SPeditor.FlexRest(ent)
-		end
 		local byId = {}
 		for k, w in pairs(pose.flex) do
 			local id = mapFlex(k)
 			if id and tonumber(w) then byId[id] = tonumber(w) end
+		end
+		if pose.flexHome then
+			-- new poses and scenes: sliders the pose does not hold stay at the face the model
+			-- came with (a TF2 mercenary's two-sided sliders rest at the bottom, not at zero)
+			if ent.SPeditor_FlexHome then
+				for i, w in pairs(ent.SPeditor_FlexHome) do ent:SetFlexWeight(i, w) end
+			else
+				SPeditor.FlexRest(ent)
+			end
+		else
+			-- a scene or pose from before r1.2: the sliders it does not hold mean the rest
+			SPeditor.FlexRest(ent)
+			SPeditor.FlexFixUnset(ent, byId)
 		end
 		for id, w in pairs(byId) do S.SetFlex(ent, id, w) end
 	end

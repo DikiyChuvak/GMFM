@@ -16,12 +16,8 @@ local C  = SPeditor.Client
 local UI = SPeditor.UI
 local R  = SPeditor.Render
 local L  = SPeditor.L
-local Dock = SPeditor.Dock
-local COL = UI.PAL
 
 local cvSamples = CreateClientConVar("gmfm_poster_samples", "64", true, false, "Poster: passes of the progressive render", 4, 512)
-local cvSide    = CreateClientConVar("gmfm_poster_side", "0", true, false, "Poster: the long side in pixels (0 — the render size of the scene)", 0, 3840)
-local cvFormat  = CreateClientConVar("gmfm_poster_format", "png", true, false, "Poster: png or jpeg")
 local cvAuto    = CreateClientConVar("gmfm_poster_autosave", "1", true, false, "Poster: save by itself when all passes are in", 0, 1)
 -- (r1.0) render elements: save the depth, the ambient occlusion and an edge map beside the beauty
 local cvElems   = CreateClientConVar("gmfm_render_elements", "0", true, false,
@@ -32,34 +28,27 @@ local cvMblur   = CreateClientConVar("gmfm_render_mblur", "0", true, true,
 local matBlur   = CreateMaterial("gmfm_poster_mblur", "UnlitGeneric", {
 	["$nolod"] = "1", ["$ignorez"] = "1" })
 
-local SAMPLES = { 16, 32, 64, 128, 256, 512 }
-local SIDES = { 0, 1280, 1920, 2560, 3840 }
+P.SAMPLES = { 16, 32, 64, 128, 256, 512 }
 
 function P.Busy() return P.job ~= nil and not P.job.done end
 
--- the size of the poster: the scene's render size, or its proportions at the chosen long side
+-- the size of the poster is the render size of the scene (Render window: aspect and long side)
 function P.Size()
-	local W, H = C.GetRenderSize()
-	local side = cvSide:GetInt()
-	if side > 0 then
-		local k = side / math.max(W, H)
-		W, H = math.max(math.floor(W * k + 0.5), 16), math.max(math.floor(H * k + 0.5), 16)
-	end
-	return W, H
+	return C.GetRenderSize()
 end
 
 local function stop()
 	if P.job and not P.job.done then P.job.stopped = true end
 end
 
-function P.Start()
-	if SPeditor.Export.Busy() then
+function P.Start(camera, name, forceAuto)
+	if P.Busy() or SPeditor.Export.Busy() then
 		SPeditor.Notify("#render_busy", 1)
 		return
 	end
 	local SA = SPeditor.Component("saeditor").SA
 	if SA and SA.playing then SA.Play(false) end
-	local camera = SPeditor.Export.SceneCamera(nil)
+	camera = SPeditor.Export.SceneCamera(camera) or SPeditor.Export.SceneCamera(nil)
 	if not camera then SPeditor.Notify("#sa_rnd_workcam", 0) end
 	-- the view is taken now: moving the work camera while the poster refines changes nothing
 	local src = SPeditor.Export.Source(camera)
@@ -73,11 +62,20 @@ function P.Start()
 	end
 	-- one budget of passes for everything, as SFM: the lens, the smoothing and the shadows share it
 	if dof then dof = { aperture = dof.aperture, focus = dof.focus, samples = n } end
+	local fmt = GetConVar("gmfm_render_format"):GetString()
 	P.job = {
 		src = { origin = Vector(src.origin), angles = Angle(src.angles), fov = src.fov, ent = src.ent },
-		W = W, H = H, n = n, fx = fx, started = RealTime(),
-		opts = { fullbright = C.fullbright or GetConVar("gmfm_render_fullbright"):GetBool(), aspect = W / H, dof = dof, dofFull = true,
-			aaSamples = n, progress = { key = "poster", step = 1 } },
+		W = W, H = H, n = n, fx = fx, started = RealTime(), camera = camera,
+		-- the Render window's filename, format and quality; no name — the scene date as before
+		name = (isstring(name) and name ~= "") and SPeditor.SafeName(name) or nil,
+		format = (fmt == "jpeg") and "jpeg" or "png",
+		steam = fmt == "steam" and true or nil,
+		auto = forceAuto and true or nil,   -- nil: the Save when done box decides at the last pass
+		opts = { fullbright = GetConVar("gmfm_render_fullbright"):GetBool(), aspect = W / H, dof = dof, dofFull = true,
+			-- the smoothing passes are the same budget; without Smoothing only the lens and the
+			-- soft shadows make the picture progressive
+			aaSamples = GetConVar("gmfm_render_ss"):GetBool() and n or 1,
+			progress = { key = "poster", step = 1 } },
 	}
 end
 
@@ -126,7 +124,8 @@ end
 local function save(job)
 	if not job.rt then return end
 	local alpha = SPeditor.Render and SPeditor.Render.Transparent and SPeditor.Render.Transparent() or false
-	local fmt = alpha and "png" or (cvFormat:GetString() == "jpeg" and "jpeg" or "png")
+	local fmt = alpha and "png" or (job.format == "jpeg" and "jpeg" or "png")
+	if alpha then job.steam = nil end
 	local src = job.rt
 	local n = math.Clamp(cvMblur:GetInt(), 0, 16)
 	if n > 1 then
@@ -156,26 +155,47 @@ local function save(job)
 		end
 	end
 	render.PushRenderTarget(src)
-	local data = render.Capture({ format = fmt, quality = 95, x = 0, y = 0, w = job.W, h = job.H, alpha = alpha })
+	local data = render.Capture({ format = fmt, quality = math.Clamp(GetConVar("gmfm_render_quality"):GetInt(), 1, 100),
+		x = 0, y = 0, w = job.W, h = job.H, alpha = alpha })
 	render.PopRenderTarget()
 	if not data or #data == 0 then
 		SPeditor.Notify(L("render_failed"), 1)
 		return
 	end
 	file.CreateDir("speditor/renders")
-	local base = SPeditor.SafeName(C.sceneName or "")
-	if base == "" then base = "poster" end
-	local path = "speditor/renders/" .. string.gsub(base, " ", "_") .. "_poster_" .. os.date("%Y%m%d_%H%M%S") .. (fmt == "jpeg" and ".jpg" or ".png")
+	local pathBase = job.name
+	if not pathBase or pathBase == "" then
+		pathBase = SPeditor.SafeName(C.sceneName or "")
+		if pathBase == "" then pathBase = "poster" end
+		pathBase = string.gsub(pathBase, " ", "_") .. "_poster_" .. os.date("%Y%m%d_%H%M%S")
+	end
+	local path = "speditor/renders/" .. pathBase .. (fmt == "jpeg" and ".jpg" or ".png")
 	file.Write(path, data)
 	job.saved = path
-	local base = string.gsub(string.StripExtension(string.GetFileFromFilename(path)), "_poster_.*$", "")
-	local elems = saveElements(job, base)
+	local elems = saveElements(job, pathBase)
 	SPeditor.Notify(string.format(L("render_saved"), path, job.W, job.H), 2)
+	if job.steam and not job.steamed then
+		job.steamed = true
+		if SPeditor.Export.ToSteam then pcall(SPeditor.Export.ToSteam, path) end
+	end
 	if UI.ShowRenderDone then
 		local notes = { string.format(L("poster_done_note"), job.W, job.H, job.passes or job.n) }
 		if #elems > 0 then notes[#notes + 1] = L("poster_elements") .. ": " .. table.concat(elems, ", ") end
 		UI.ShowRenderDone({ path = "garrysmod/data/" .. path, notes = notes })
 	end
+end
+
+function P.Stop()
+	stop()
+end
+
+-- save the passes done so far (in a render hook: the picture is read from its texture)
+function P.Save()
+	if not P.job or not P.job.rt then return end
+	SPeditor.Hook("PostRender", "SPeditor.PosterSave", function()
+		hook.Remove("PostRender", "SPeditor.PosterSave")
+		save(P.job)
+	end)
 end
 
 -- a few passes every frame, as many as fit in about 40 ms
@@ -212,122 +232,21 @@ SPeditor.Hook("PostRender", "SPeditor.Poster", function()
 	if pr.done or not pr.i then
 		job.done, job.passes = true, pr.i or job.n
 		job.took = RealTime() - job.started
-		if cvAuto:GetBool() then save(job) end
+		if job.auto or (job.auto == nil and cvAuto:GetBool()) then save(job) end
 	end
 end)
 
 ---------------------------------------------------------------------
--- The window
+-- The shortcut (the combined Render window, Picture tab)
 ---------------------------------------------------------------------
+-- The poster is the Picture tab of the Render window now. Kept for the menu links, the render
+-- queue and the gmfm_poster command: open it there, with the progressive render on.
 function UI.OpenPoster()
-	if Dock.ShowPage("poster") then return end
-	local W0, H0 = 560, 520
-	local win, body = Dock.Create({ key = "poster", id = "poster", title = L("poster_title"), w = W0, h = H0,
-			x = math.floor(ScrW() / 2 - W0 / 2), y = 120, dockable = false, icon = "icon16/picture.png" })
-	win.minW, win.minH = UI.S(380), UI.S(320)
-
-	local top = vgui.Create("DPanel", body)
-	top:Dock(TOP)
-	top:SetTall(UI.S(26))
-	top:DockMargin(6, 6, 6, 2)
-	top.Paint = nil
-	local function combo(parent, w, items, cur, onPick)
-		local cb = vgui.Create("DComboBox", parent)
-		cb:Dock(LEFT)
-		cb:SetWide(UI.S(w))
-		cb:DockMargin(0, 0, 6, 0)
-		for _, it in ipairs(items) do cb:AddChoice(it[1], it[2], it[2] == cur) end
-		cb.OnSelect = function(_, _, _, data) onPick(data) end
-		UI.Skin(cb)
-		return cb
-	end
-	local sides = {}
-	for _, s in ipairs(SIDES) do
-		sides[#sides + 1] = { s == 0 and L("poster_size_scene") or (L("poster_side") .. " " .. s), s }
-	end
-	combo(top, 170, sides, cvSide:GetInt(), function(v) RunConsoleCommand("gmfm_poster_side", tostring(v)) end)
-	local samples = {}
-	for _, s in ipairs(SAMPLES) do samples[#samples + 1] = { s .. " " .. L("poster_passes"), s } end
-	combo(top, 120, samples, cvSamples:GetInt(), function(v) RunConsoleCommand("gmfm_poster_samples", tostring(v)) end)
-	combo(top, 70, { { "PNG", "png" }, { "JPEG", "jpeg" } }, cvFormat:GetString(), function(v) RunConsoleCommand("gmfm_poster_format", v) end)
-
-	local row = vgui.Create("DPanel", body)
-	row:Dock(TOP)
-	row:SetTall(UI.S(24))
-	row:DockMargin(6, 2, 6, 4)
-	row.Paint = nil
-	local function btn(text, icon, fn, w)
-		local b = UI.Button(row, text, icon, fn)
-		b:Dock(LEFT)
-		b:SetWide(UI.S(w))
-		b:DockMargin(0, 0, 6, 0)
-		return b
-	end
-	btn(L("poster_start"), "icon16/control_play.png", function() P.Start() end, 110)
-	btn(L("poster_stop"), "icon16/control_stop.png", stop, 90)
-	btn(L("poster_save"), "icon16/disk.png", function()
-		if not P.job or not P.job.rt then return end
-		-- saved in a render hook: the picture is read from its texture
-		SPeditor.Hook("PostRender", "SPeditor.PosterSave", function()
-			hook.Remove("PostRender", "SPeditor.PosterSave")
-			save(P.job)
-		end)
-	end, 90)
-	local auto = UI.Check(row, L("poster_autosave"), cvAuto:GetBool(), function(v) RunConsoleCommand("gmfm_poster_autosave", v and "1" or "0") end)
-	auto:Dock(LEFT)
-	local alpha = UI.Check(row, L("poster_alpha"), GetConVar("gmfm_render_alpha"):GetBool(), function(v)
-		RunConsoleCommand("gmfm_render_alpha", v and "1" or "0")
-	end)
-	alpha:Dock(LEFT)
-	alpha:DockMargin(8, 0, 0, 0)
-	local elems = UI.Check(row, L("poster_elements"), cvElems:GetBool(), function(v)
-		RunConsoleCommand("gmfm_render_elements", v and "1" or "0")
-	end)
-	elems:Dock(LEFT)
-	elems:DockMargin(8, 0, 0, 0)
-	local blur = UI.Slider(row, L("poster_mblur"), 0, 16, 0, cvMblur:GetInt(), function(v)
-		RunConsoleCommand("gmfm_render_mblur", tostring(math.floor(v)))
-	end)
-	blur:SetWide(UI.S(130))
-	blur:Dock(LEFT)
-	blur:DockMargin(10, 0, 0, 0)
-
-	local view = vgui.Create("DPanel", body)
-	view:Dock(FILL)
-	view:DockMargin(6, 0, 6, 6)
-	view.Paint = function(s, w, h)
-		surface.SetDrawColor(10, 10, 10, 255)
-		surface.DrawRect(0, 0, w, h)
-		local job = P.job
-		local W, H = P.Size()
-		if job and job.rt then W, H = job.W, job.H end
-		local ix, iy, iw, ih = C.FitRect(w - 8, h - 30, W / H)
-		ix, iy = ix + 4, iy + 4
-		if job and job.rt then
-			R.DrawRT(job.rt, ix, iy, iw, ih)
-		else
-			surface.SetDrawColor(COL.BORDER)
-			surface.DrawOutlinedRect(ix, iy, iw, ih, 1)
-			draw.SimpleText(L("poster_hint"), "SPeditor.Small", w / 2, iy + ih / 2, COL.DIM, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-		end
-		-- the progress: passes, the bar, the time
-		local text
-		if job then
-			local done = job.passes or 0
-			text = string.format(L("poster_progress"), job.W, job.H, done, job.n)
-			if job.done then
-				text = text .. "  ·  " .. (job.stopped and L("poster_stopped") or L("poster_finished"))
-				if job.saved then text = text .. "  ·  " .. job.saved end
-			end
-			local bw = w - 8
-			surface.SetDrawColor(COL.BORDER)
-			surface.DrawRect(4, h - 22, bw, 4)
-			surface.SetDrawColor(COL.ORANGE)
-			surface.DrawRect(4, h - 22, math.floor(bw * math.Clamp(done / math.max(job.n, 1), 0, 1)), 4)
-		else
-			text = string.format(L("poster_size_now"), W, H)
-		end
-		draw.SimpleText(text, "SPeditor.Small", 6, h - 10, COL.TEXT, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	UI.OpenRenderDialog(nil)
+	local win = UI.RenderWin
+	if IsValid(win) then
+		if win.SPSetTab then win.SPSetTab("still") end
+		if win.SPSetProgressive then win.SPSetProgressive(true) end
 	end
 end
 

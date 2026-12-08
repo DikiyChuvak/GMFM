@@ -184,7 +184,11 @@ local function shootLook(cam)
 		look.rt = nil
 		return
 	end
-	look.rt = R.ApplyFX(rt, fx, pw, ph, aspect)
+	-- its own texture: the render and the viewport looks reuse the target they were shot in,
+	-- and that target was overwritten before the player drew it (the picture swam/doubled)
+	local own_rt = R.GetRT("sa_look_rt_" .. pw .. "x" .. ph, pw, ph)
+	R.Copy(R.ApplyFX(rt, fx, pw, ph, aspect), own_rt)
+	look.rt = own_rt
 	look.aspect, look.frame, look.cam, look.w, look.t = aspect, SA.frame, cam, pw, RealTime()
 end
 
@@ -233,7 +237,9 @@ COMP:Hook("PostRender", function()
 		-- player went without it, so SSAO showed in the editor and the video but not here
 		local src = SPeditor.Export.Source(cam)
 		if src and R.ApplySSAO and not fullbright then R.ApplySSAO(rt, R.FXSource(src, fx), pw, ph, aspect) end
-		look.rt = R.ApplyFX(rt, fx, pw, ph, aspect)
+		local own_rt = R.GetRT("sa_look_rt_" .. pw .. "x" .. ph, pw, ph)
+		R.Copy(R.ApplyFX(rt, fx, pw, ph, aspect), own_rt)
+		look.rt = own_rt
 		look.aspect, look.frame, look.cam, look.w, look.t = aspect, SA.frame, cam, pw, RealTime()
 	end)
 	if not ok then

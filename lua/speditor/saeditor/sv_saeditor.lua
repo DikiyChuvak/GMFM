@@ -275,30 +275,35 @@ local function applyProp(ent, a, b, u, noFace)
 
 	-- materials switch at a key like the skin, stretching moves (keys made before b0.2.3 have
 	-- neither, and the object keeps what it has)
-	if a.mat or a.stretch then
+	if a.mat or a.sub or a.stretch then
 		-- the key tables do not change between ticks: serialise them once, not on every evaluation
 		local sub, tints = a.sub or {}, a.tints or {}
 		if a.lookSigMat ~= a.mat or a.lookSigSub ~= sub or a.lookSigTints ~= tints then
 			a.lookSigMat, a.lookSigSub, a.lookSigTints = a.mat, sub, tints
 			a.lookSig = util.TableToJSON(sub) .. util.TableToJSON(tints)
 		end
-		local sig = a.mat and (a.mat .. a.lookSig) or nil
+		local sig = (a.mat or "") .. a.lookSig
 		local sa, sb = a.stretch, b.stretch or a.stretch
 		local stv = sa and S.CanScale(ent) and lerpV(sa, sb, u) or nil
-		if sig and sig ~= ent.SA_LookSig then
+		if sig ~= ent.SA_LookSig then
 			-- materials changed with the game's own tool since the last key are kept: this key
 			-- replaces only the slots it controls and the ones the key before it set
 			if S.SyncSubMats then S.SyncSubMats(ent) end
 			local look = table.Copy(ent.SPeditor_Look or {})
 			local merged = table.Copy(look.submats or {})
-			for slot in pairs(ent.SA_KeySubs or {}) do
-				if not sub[slot] then merged[slot] = nil end
+			-- the slots this track controls: a key that does not set one of them clears it,
+			-- even when the live look still has what another (later) key put there
+			if a.sub then
+				local controlled = ent.SA_TrackSubs or ent.SA_KeySubs
+				for slot in pairs(controlled or {}) do
+					if not sub[slot] then merged[slot] = nil end
+				end
 			end
 			for slot, m in pairs(sub) do merged[slot] = m end
 			look.submats = next(merged) and merged or nil
 			local keyMat = a.mat ~= "" and a.mat or nil
 			if keyMat then look.material = keyMat
-			elseif ent.SA_KeyMat then look.material = nil end
+			elseif a.mat ~= nil and (ent.SA_TrackMat or ent.SA_KeyMat) then look.material = nil end
 			ent.SA_KeyMat = keyMat
 			local keyset = {}
 			for slot in pairs(sub) do keyset[slot] = true end
@@ -1012,8 +1017,35 @@ local function attAnimated(tr)
 	return on
 end
 
+-- The submaterial slots a track's keys ever set. A key that does not set one of them clears it:
+-- otherwise the live look still holds what a later key put into the slot, and the first pass
+-- from frame 0 (or a poster) after editing the material at frame 24 shows that material before
+-- its key. Slots no key of the track touches stay as another tool left them (see SyncSubMats).
+-- mat: the track ever sets the whole material (look.material) in one of its keys.
+local function trackSubSlots(tr)
+	local c = tr.subCache
+	if c and c.stamp == tr.stamp then return c.slots, c.mat end
+	local slots, mat = nil, false
+	for _, f in ipairs(tr.order) do
+		local st = tr.keys[f].st
+		if st.mat and st.mat ~= "" then mat = true end
+		local sub = st.sub
+		if sub then
+			for slot in pairs(sub) do
+				slots = slots or {}
+				slots[slot] = true
+			end
+		end
+	end
+	tr.subCache = { stamp = tr.stamp, slots = slots, mat = mat }
+	return slots, mat
+end
+
 -- the attachment of the last key at or before the frame (of the first key before it)
 local function attApply(ent, tr, frame)
+	-- the bake of "detach, keeping the motion" reads and writes the object as a free one: the
+	-- attachment its old keys carry must not put it back into the hand mid-bake
+	if ent.SPeditor_NoAttApply then return end
 	if not attAnimated(tr) then return end
 	local order, att = tr.order, nil
 	for i = #order, 1, -1 do
@@ -1142,6 +1174,10 @@ local function applyTrack(ent, tr, frame, noFace)
 	if #tr.order == 0 then return end
 	-- a vehicle's wheels roll with its travel (S.RigPlace); the rig is read before the body moves
 	local first = tr.keys[tr.order[1]]
+	if first and first.st and first.st.kind == "prop" then
+		local slots, hasMat = trackSubSlots(tr)
+		ent.SA_TrackSubs, ent.SA_TrackMat = slots, hasMat
+	end
 	if first and first.st and first.st.kind == "prop" and S.RigOf(ent) then ent.SPeditor_Travel = S.TravelAt(ent, tr, frame) end
 	attApply(ent, tr, frame)
 	local function camSmooth()
@@ -1702,6 +1738,9 @@ local function setKey(ply, ent, frame, ease, face, parts, def, skip)
 		end
 	end
 	if not tr.keys[frame] and #tr.order >= SA.MAX_KEYS then return false end
+	-- an attached object is where its parent's last move (a posed hand, a gizmo drag) has just
+	-- put it, not where the tick before left it: the key takes that place
+	if ent.SPeditor_Attach and S.AttachFollow then S.AttachFollow() end
 	local old = tr.keys[frame]
 	local e = ease or (old and old.e) or def or "spline"
 	local st
@@ -2641,9 +2680,16 @@ COMP:NetReceive("Break", function(ply)
 	end
 	-- the prop is there up to the frame before, gone from the frame on
 	local op = opBefore(ply, id, ent.SPeditor_UID)
+	local uid = ent.SPeditor_UID
+	op.looks = op.looks or { before = {}, after = {} }
+	op.colors = op.colors or { before = {}, after = {} }
+	op.looks.before[uid] = S.CaptureLook(ent) or false
+	op.colors.before[uid] = { col.r, col.g, col.b, col.a }
 	setKey(ply, ent, frame - 1, "hold")
 	alpha(ent, 0)
 	setKey(ply, ent, frame, "hold")
+	op.looks.after[uid] = S.CaptureLook(ent) or false
+	op.colors.after[uid] = { col.r, col.g, col.b, 0 }
 	opAfter(ply, op, ent.SPeditor_UID)
 	-- the pieces: hidden before the frame, there from it on
 	local uids = {}
@@ -2940,6 +2986,14 @@ COMP:NetReceive("Key", function(ply)
 			local frames = {}
 			for f = 0, a.frames, step do frames[#frames + 1] = f end
 			if frames[#frames] ~= a.frames then frames[#frames + 1] = a.frames end
+			-- The old keys may say the object is attached at some frames and free at others
+			-- (a key made before the attach, a keyed detach): while the bake samples and writes,
+			-- the keys must not move the object in or out of the hand. Otherwise a sample taken
+			-- where a key says "attached" is the hand's place, and the written key says "attached"
+			-- again — the object comes back into the hand instead of being detached.
+			ent.SPeditor_NoAttApply = true
+			-- if the bake ever fails, the flag goes away by itself
+			timer.Simple(0, function() if IsValid(ent) then ent.SPeditor_NoAttApply = nil end end)
 			local places = {}
 			for _, f in ipairs(frames) do
 				SA.ApplyAll(ply, f)
@@ -2953,6 +3007,7 @@ COMP:NetReceive("Key", function(ply)
 				S.SetTransform(ent, pl.pos, pl.ang)
 				setKey(ply, ent, pl.f, "linear")
 			end
+			ent.SPeditor_NoAttApply = nil
 			tr = a.tracks[uid]
 		end
 	elseif action == OP.TWEEN then
@@ -3064,6 +3119,27 @@ COMP:NetReceive("Restore", function(ply)
 		a.world = table.Copy(after and op.world.after or op.world.before)
 	end
 	if op.frames then a.frames = after and op.frames.after or op.frames.before end
+	-- BreakProp hides the original object by colour, not only by keys: the colour comes back too
+	if op.looks then
+		for uid, look in pairs(after and op.looks.after or op.looks.before) do
+			local e = S.FindUID(ply, uid)
+			if IsValid(e) then S.ApplyLook(e, look or {}) end
+		end
+	end
+	-- ... and the colour is kept on the object itself, also when it was set by another tool
+	if op.colors then
+		for uid, c in pairs(after and op.colors.after or op.colors.before) do
+			local e = S.FindUID(ply, uid)
+			if IsValid(e) and istable(c) then
+				local col = Color(c[1], c[2], c[3], c[4])
+				e:SetColor(col)
+				e:SetRenderMode(col.a < 255 and RENDERMODE_TRANSCOLOR or RENDERMODE_NORMAL)
+				local look = e.SPeditor_Look or {}
+				look.color = (col.r < 255 or col.g < 255 or col.b < 255 or col.a < 255) and { col.r, col.g, col.b, col.a } or nil
+				e.SPeditor_Look = next(look) ~= nil and look or nil
+			end
+		end
+	end
 	SA.SendSummary(ply)
 	SA.ApplyAll(ply, a.cur)
 end)
@@ -3567,7 +3643,7 @@ COMP:SceneData(function(ply, ctx)
 			world.items[tostring(id)] = { c = w.c, k = k }
 		end
 	end
-	return { version = 1, cuts = next(cuts) and cuts or nil, groups = next(groups) and groups or nil, marks = a.marks and #a.marks > 0 and a.marks or nil, markSets = a.markSets and #a.markSets > 0 and a.markSets or nil, clips = a.clips and #a.clips > 0 and a.clips or nil, fps = a.fps, frames = a.frames, loop = a.loop, bounce = a.bounce, tracks = tracks, faces = next(faces) and faces or nil,
+	return { version = 1, cuts = next(cuts) and cuts or nil, groups = next(groups) and groups or nil, marks = a.marks and #a.marks > 0 and a.marks or nil, markSets = a.markSets and #a.markSets > 0 and a.markSets or nil, clips = a.clips and #a.clips > 0 and a.clips or nil, fps = a.fps, frames = a.frames, frame = math.floor(a.cur + 0.5), loop = a.loop, bounce = a.bounce, tracks = tracks, faces = next(faces) and faces or nil,
 		sounds = sounds, proc = next(proc) and proc or nil, world = world }
 end, function(ply, data, ctx)
 	local a = anim(ply)
@@ -3681,7 +3757,14 @@ end, function(ply, data, ctx)
 			end
 		end
 	end
+	-- the scene was saved at a frame: put the animation and the playhead on it (old files: 0).
+	-- The objects came back with the pose they were saved in; the keys now put them on their frame.
+	local cur = math.floor((tonumber(data and data.frame) or 0) + 0.5)
+	a.cur = math.Clamp(cur, 0, a.frames)
+	SA.ApplyAll(ply, a.cur)
+	S.AttachFollow()
 	SA.SendSummary(ply)
+	sendFrame(ply)
 end)
 
 ---------------------------------------------------------------------
@@ -4246,8 +4329,31 @@ local function smhFiles()
 end
 
 local function num(v) return tonumber(v) end
-local function vec(v) return isvector(v) and v or nil end
-local function ang(v) return isangle(v) and v or nil end
+-- SMH saves (and other addons writing them) keep a place and a turn as plain JSON numbers
+-- ({"Pos":[x,y,z]}, {x=…} or an Angle written by util.TableToJSON); the editor keeps vectors and
+-- angles. Without this the BMH/BVH and SMH imports silently skipped every bone/body place.
+local function vec(v)
+	if isvector(v) then return v end
+	if istable(v) then
+		local x, y, z = tonumber(v[1] or v.x), tonumber(v[2] or v.y), tonumber(v[3] or v.z)
+		if x and y and z then return Vector(x, y, z) end
+	end
+end
+local function ang(v)
+	if isangle(v) then return v end
+	if istable(v) then
+		local p, y, r = tonumber(v[1] or v.p), tonumber(v[2] or v.y), tonumber(v[3] or v.r)
+		if p and y and r then return Angle(p, y, r) end
+	end
+end
+local function vecOut(v)
+	if isvector(v) then return { v.x, v.y, v.z } end
+	return v
+end
+local function angOut(a)
+	if isangle(a) then return { a.p, a.y, a.r } end
+	return a
+end
 
 -- the value of one modifier at the frame pos, from that modifier's own keys
 local function modAt(list, pos)
@@ -4379,11 +4485,14 @@ local function smhImport(ply, id, src, entName, ent, opts)
 		elseif mods.position then
 			first = modAt(mods.position, p0)
 		end
-		if first and vec(first.Pos) and ang(first.Ang) then
-			local rp, ra = S.GetTransform(ent)
-			pivot = first.Pos
-			shiftPos = rp - first.Pos
-			shiftYaw = math.NormalizeAngle(ra.y - first.Ang.y)
+		if first then
+			local fp, fa = vec(first.Pos), ang(first.Ang)
+			if fp and fa then
+				local rp, ra = S.GetTransform(ent)
+				pivot = fp
+				shiftPos = rp - fp
+				shiftYaw = math.NormalizeAngle(ra.y - fa.y)
+			end
 		end
 	end
 	local function place(p, an)
@@ -4413,14 +4522,16 @@ local function smhImport(ply, id, src, entName, ent, opts)
 			return d1
 		end
 		local pb = rag and get("physbones")
-		if pb and istable(pb[0]) and vec(pb[0].Pos) and ang(pb[0].Ang) then
-			local rp, ra = place(pb[0].Pos, pb[0].Ang)
+		local pbp, pba = pb and istable(pb[0]) and vec(pb[0].Pos), pb and istable(pb[0]) and ang(pb[0].Ang)
+		if pbp and pba then
+			local rp, ra = place(pbp, pba)
 			st.pos, st.ang, st.phys = rp, ra, {}
 			for pi = 1, ent:GetPhysicsObjectCount() - 1 do
 				local d = pb[pi]
-				if istable(d) and vec(d.Pos) and ang(d.Ang) then
-					local wp, wa = place(d.Pos, d.Ang)
-					local lp, la = WorldToLocal(wp, wa, rp, ra)
+				local wp, wa = istable(d) and vec(d.Pos), istable(d) and ang(d.Ang)
+				if wp and wa then
+					local np, na = place(wp, wa)
+					local lp, la = WorldToLocal(np, na, rp, ra)
 					st.phys[pi] = { p = lp, a = la }
 				else
 					st.phys[pi] = base.phys and base.phys[pi]
@@ -4428,7 +4539,8 @@ local function smhImport(ply, id, src, entName, ent, opts)
 			end
 		elseif not rag then
 			local ps = get("position")
-			if istable(ps) and vec(ps.Pos) and ang(ps.Ang) then st.pos, st.ang = place(ps.Pos, ps.Ang) end
+			local pp, pa = istable(ps) and vec(ps.Pos), istable(ps) and ang(ps.Ang)
+			if pp and pa then st.pos, st.ang = place(pp, pa) end
 			local ms = get("modelscale")
 			if istable(ms) and num(ms.ModelScale) then st.scale = math.Clamp(ms.ModelScale, 0.05, 10) end
 		end
@@ -4520,18 +4632,21 @@ local function smhExport(ply, fileName, ents)
 					end
 					local pb = {}
 					for pi, w in pairs(world) do
-						local e = { Pos = w[1], Ang = w[2], Moveable = false }
+						local e = { Pos = vecOut(w[1]), Ang = angOut(w[2]), Moveable = false }
 						local par = physParent(ent, pi)
-						if par and world[par] then e.LocalPos, e.LocalAng = WorldToLocal(w[1], w[2], world[par][1], world[par][2]) end
+						if par and world[par] then
+							local lp, la = WorldToLocal(w[1], w[2], world[par][1], world[par][2])
+							e.LocalPos, e.LocalAng = vecOut(lp), angOut(la)
+						end
 						pb[pi] = e
 					end
 					d.physbones = pb
 				end
-				d.position = { Pos = st.pos, Ang = st.ang }
+				d.position = { Pos = vecOut(st.pos), Ang = angOut(st.ang) }
 				local bones = {}
 				for b = 0, ent:GetBoneCount() - 1 do
 					local bb = st.bones and st.bones[b] or ZB
-					bones[b] = { Pos = bb.p, Ang = bb.a, Scale = bb.s }
+					bones[b] = { Pos = vecOut(bb.p), Ang = angOut(bb.a), Scale = vecOut(bb.s) }
 				end
 				d.bones = bones
 				if ent:GetFlexNum() > 0 then
@@ -4541,7 +4656,7 @@ local function smhExport(ply, fileName, ents)
 				end
 				if st.skin then d.skin = st.skin end
 				if st.bg then d.bodygroup = st.bg end
-				if st.col then d.color = { Color = Color(st.col[1], st.col[2], st.col[3], st.col[4]) } end
+				if st.col then d.color = { Color = { r = st.col[1], g = st.col[2], b = st.col[3], a = st.col[4] } } end
 				if not rag then d.modelscale = { ModelScale = st.scale or 1 } end
 				local prevKey = i > 1 and tr.keys[tr.order[i - 1]]
 				local e, pe = k.e, prevKey and prevKey.e
