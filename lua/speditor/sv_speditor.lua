@@ -1084,16 +1084,24 @@ function S.SpawnWithState(ply, model, pos, ang, skin, groups, pose, scale, look)
 	return ent
 end
 
--- Uniform scale. Ragdolls are not scaled (they have a physical pose),
--- neither are lights and cameras.
+-- Uniform scale. A bone model (a character, a ragdoll) is scaled at draw time by the
+-- client: SetModelScale does not resize its bone mesh and on a ragdoll it moves the
+-- bodies (and the engine resets it when physics comes back). Static props keep the
+-- engine scale, which also scales their physics.
 function S.CanScale(ent)
-	return IsValid(ent) and not S.IsAux(ent) and not S.IsRagdoll(ent)
+	return IsValid(ent) and not S.IsAux(ent)
 end
 
 function S.SetScale(ent, scale)
 	if not S.CanScale(ent) then return end
 	scale = SPeditor.Clamp(scale, 0.05, 10, 1)
-	ent:SetModelScale(scale, 0)
+	if S.IsRagdoll(ent) or ent:GetBoneCount() > 1 then
+		ent:SetModelScale(1, 0)
+		ent:SetNW2Float("SPeditor_ModelScale", scale)
+	else
+		ent:SetModelScale(scale, 0)
+		ent:SetNW2Float("SPeditor_ModelScale", 1)
+	end
 	ent.SPeditor_Scale = (math.abs(scale - 1) > 0.001) and scale or nil
 end
 

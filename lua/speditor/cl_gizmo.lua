@@ -387,13 +387,13 @@ local function buildItems(tgt)
 	local ent = tgt.ent
 	if tgt.kind == "entity" then
 		-- the main object and all additionally selected ones
-		local items = { { ent = ent, p0 = tgt.pos, a0 = tgt.ang, s0 = ent:GetModelScale() or 1, st0 = C.GetStretch(ent) } }
+		local items = { { ent = ent, p0 = tgt.pos, a0 = tgt.ang, s0 = C.ModelScale(ent), st0 = C.GetStretch(ent) } }
 		for _, e in ipairs(C.multi) do
 			local par = IsValid(e) and C.AttachParent(e) or nil
 			local follows = par and (par == ent or C.IsMulti(par))   -- will follow its parent by itself
 			if IsValid(e) and e ~= ent and not C.IsLocked(e) and e ~= C.camera.viewEnt and not follows then
 				local p, a = C.GetEntityTransform(e)
-				items[#items + 1] = { ent = e, p0 = p, a0 = a, s0 = e:GetModelScale() or 1, st0 = C.GetStretch(e) }
+				items[#items + 1] = { ent = e, p0 = p, a0 = a, s0 = C.ModelScale(e), st0 = C.GetStretch(e) }
 			end
 		end
 		return items

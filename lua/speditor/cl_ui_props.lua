@@ -307,17 +307,17 @@ function UI.OpenObjectProps(ent)
 	if C.CanScale(ent) then
 		header(scroll, L("props_size"))
 		local ref = C.Ref(ent)
-		UI.Control(scroll, { label = L("props_scale"), min = 0.05, max = 10, default = 1, value = ent:GetModelScale() or 1,
+		UI.Control(scroll, { label = L("props_scale"), min = 0.05, max = 10, default = 1, value = C.ModelScale(ent),
 				onChange = function(v, final)
 					if not IsValid(ent) then return end
-					local s0 = ent:GetModelScale() or 1
+					local s0 = C.ModelScale(ent)
 					C.SendScale(ent, v, final)
 					C.BurstEdit("evs" .. ent:EntIndex(), "scale", function() return s0 end, v, function(s)
 						local e = C.Deref(ref)
 						if e then C.SendScale(e, s, true) end
 					end)
 				end,
-				getter = function() return IsValid(ent) and (ent:GetModelScale() or 1) or nil end })
+				getter = function() return IsValid(ent) and C.ModelScale(ent) or nil end })
 		for i, key in ipairs({ "props_len", "props_wid", "props_hei" }) do
 			UI.Control(scroll, { label = L(key), min = 0.05, max = 10, default = 1, value = C.GetStretch(ent)[i],
 					onChange = function(v, final)

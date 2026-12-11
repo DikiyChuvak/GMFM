@@ -151,10 +151,10 @@ function UI.BuildElementViewer(host)
 		row("Transform", "roll", "Float", deg(a0.r), a0.r, function(v) sendT("r", v) end, function() local _, a = getT() return a.r end)
 
 		if C.CanScale(ent) then
-			local s0 = ent:GetModelScale() or 1
+			local s0 = C.ModelScale(ent)
 			local sr = R.scale and { min = math.max(s0 / R.scale, 0.05), max = math.min(s0 * R.scale, 10) } or { min = 0.05, max = 10 }
 			row("Transform", "scale", "Float", sr, s0, function(v)
-				local s0 = ent:GetModelScale() or 1
+				local s0 = C.ModelScale(ent)
 				local s1 = math.Clamp(tonumber(v) or 1, 0.05, 10)
 				local ref = C.Ref(ent)
 				C.SendScale(ent, s1, true)
@@ -162,7 +162,7 @@ function UI.BuildElementViewer(host)
 					local e = C.Deref(ref)
 					if e then C.SendScale(e, s, true) end
 				end)
-			end, function() return ent:GetModelScale() or 1 end)
+			end, function() return C.ModelScale(ent) end)
 		end
 
 		-- Appearance

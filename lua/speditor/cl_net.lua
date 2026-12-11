@@ -141,7 +141,7 @@ function C.SendObjRestore(uid)
 	net.SendToServer()
 end
 
--- Uniform model scale (props only: a ragdoll cannot be scaled physically)
+-- Uniform model scale (a bone model is a draw-time scale on the client)
 function C.SendScale(ent, scale, now)
 	dispatch("sc" .. ent:EntIndex(), now, function()
 		if not IsValid(ent) then return end

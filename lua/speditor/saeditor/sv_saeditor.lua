@@ -4359,8 +4359,11 @@ end
 local function modAt(list, pos)
 	local prev, nxt
 	for _, k in ipairs(list) do
-		if k.pos <= pos then prev = k end
-		if k.pos >= pos and not nxt then nxt = k end
+		local kp = tonumber(k.pos)
+		if kp then
+			if kp <= pos then prev = k end
+			if kp >= pos and not nxt then nxt = k end
+		end
 	end
 	if not prev then return nxt and nxt.data end
 	if not nxt or nxt == prev then return prev.data, prev, nil, 0 end
@@ -4428,6 +4431,33 @@ local function flexKeyId(ent, key)
 	end
 end
 
+-- The world turn that takes vector a to vector b (the shortest arc).
+local function rotFromTo(a, b)
+	local an, bn = a:GetNormalized(), b:GetNormalized()
+	local d = math.Clamp(an:Dot(bn), -1, 1)
+	if d > 0.999999 then return Angle(0, 0, 0) end
+	local axis = an:Cross(bn)
+	if axis:LengthSqr() < 1e-12 then
+		axis = an:Cross(Vector(0, 0, 1))
+		if axis:LengthSqr() < 1e-12 then axis = an:Cross(Vector(1, 0, 0)) end
+	end
+	axis:Normalize()
+	local ang = math.acos(d)
+	local c, s = math.cos(ang), math.sin(ang)
+	local x, y, z = axis.x, axis.y, axis.z
+	local m = {
+		{ c + x * x * (1 - c), x * y * (1 - c) - z * s, x * z * (1 - c) + y * s },
+		{ y * x * (1 - c) + z * s, c + y * y * (1 - c), y * z * (1 - c) - x * s },
+		{ z * x * (1 - c) - y * s, z * y * (1 - c) + x * s, c + z * z * (1 - c) },
+	}
+	-- a right-handed turn as a GMod angle (its right axis is the negated second column)
+	local gm = Matrix()
+	gm:SetForward(Vector(m[1][1], m[2][1], m[3][1]))
+	gm:SetRight(Vector(-m[1][2], -m[2][2], -m[3][2]))
+	gm:SetUp(Vector(m[1][3], m[2][3], m[3][3]))
+	return gm:GetAngles()
+end
+
 -- opts = { start = first frame, fps = SMH frames a second (0 — frame numbers as they are),
 --          world = keep the places of the save (false — move it to where the object stands) }
 local function smhImport(ply, id, src, entName, ent, opts)
@@ -4463,18 +4493,59 @@ local function smhImport(ply, id, src, entName, ent, opts)
 	end
 	if #positions == 0 then return "#sa_smh_bad" end
 	table.sort(positions)
-	for _, l in pairs(mods) do table.sort(l, function(x, y) return x.pos < y.pos end) end
+	for _, l in pairs(mods) do table.sort(l, function(x, y) return (tonumber(x.pos) or 0) < (tonumber(y.pos) or 0) end) end
+	local p0 = positions[1]
 
 	local a = anim(ply)
 	local rag = S.IsRagdoll(ent)
+	-- a BVH import puts the object on the floor it was dropped to on the client
+	if istable(opts.moveTo) then
+		local mp = Vector(tonumber(opts.moveTo[1]) or 0, tonumber(opts.moveTo[2]) or 0,
+			tonumber(opts.moveTo[3]) or 0)
+		if rag then
+			S.SetTransform(ent, mp, ent:GetAngles())
+		else
+			ent:SetPos(mp)
+		end
+	end
 	local base = capture(ent)
 	if base.kind ~= "prop" then return "#sa_smh_kind" end
 	local conv = (opts.fps and opts.fps > 0) and (a.fps / opts.fps) or 1
-	local p0 = positions[1]
 	local start = math.Clamp(math.floor(opts.start or 0), 0, SA.MAX_FRAMES - 1)
 	local last = start + math.floor((positions[#positions] - p0) * conv + 0.5)
 	if last > a.frames then a.frames = math.min(last, SA.MAX_FRAMES) end
-
+	-- A BVH save gives the place and the turn of the joint itself. A ragdoll is moved by its
+	-- physics bodies, whose places are a little off the joints (the pelvis body sits below the
+	-- pelvis bone, the head body above the head bone). Each body is the bind offset from its
+	-- bone, carried by the joint: body = jointPlace + jointTurn * (bodyAtImport - boneAtImport).
+	-- The body turn is jointTurn * bodyAtImport (a world-space turn, left-multiplied).
+	local baseBody, baseBone, baseParent, baseChild = {}, {}, {}, {}
+	if rag then
+		for i = 0, ent:GetPhysicsObjectCount() - 1 do
+			local p = ent:GetPhysicsObjectNum(i)
+			if IsValid(p) then baseBody[i] = { p = p:GetPos(), a = p:GetAngles() } end
+			local b = ent:TranslatePhysBoneToBone(i)
+			if b and b >= 0 then
+				local bp, ba = ent:GetBonePosition(b)
+				if bp then baseBone[i] = { p = bp, a = ba } end
+				local pb = ent:GetBoneParent(b)
+				local pp = pb and pb >= 0 and SPeditor.PhysOfBoneUp(ent, pb) or nil
+				if pp and pp ~= i then baseParent[i] = pp end
+			end
+		end
+		-- the child body that carries the bone of a body (the elbow for an upper arm, the
+		-- head for the spine, the foot for a calf). The ragdoll constraints work with body
+		-- centres, not bone heads: their bind offset and length keep the skeleton connected.
+		for i, par in pairs(baseParent) do
+			local bp, pp = baseBody[i], baseBody[par]
+			if bp and pp then
+				local v = bp.p - pp.p
+				local d = v:Length()
+				local c = baseChild[par]
+				if not c or d > c.d then baseChild[par] = { i = i, d = d, bindDir = v } end
+			end
+		end
+	end
 	-- moving the save to the object: the shift and turn of its first root place
 	local shiftPos, shiftYaw, pivot = vector_origin, 0, nil
 	if not opts.world then
@@ -4490,8 +4561,21 @@ local function smhImport(ply, id, src, entName, ent, opts)
 			if fp and fa then
 				local rp, ra = S.GetTransform(ent)
 				pivot = fp
-				shiftPos = rp - fp
 				shiftYaw = math.NormalizeAngle(ra.y - fa.y)
+				-- the root body, not the root bone, keeps the object's own place
+				local off = vector_origin
+				local c0 = baseChild[0]
+				if rag and baseBody[0] and baseBone[0] and c0 and mods.physbones then
+					local f = modAt(mods.physbones, p0)
+					local fc = f and istable(f[c0.i]) and vec(f[c0.i].Pos)
+					if fc then
+						local src = fc - fp
+						src:Rotate(Angle(0, shiftYaw, 0))
+						off = baseBody[0].p - baseBone[0].p
+						off:Rotate(rotFromTo(c0.bindDir, src))
+					end
+				end
+				shiftPos = rp - (fp + off)
 			end
 		end
 	end
@@ -4524,17 +4608,78 @@ local function smhImport(ply, id, src, entName, ent, opts)
 		local pb = rag and get("physbones")
 		local pbp, pba = pb and istable(pb[0]) and vec(pb[0].Pos), pb and istable(pb[0]) and ang(pb[0].Ang)
 		if pbp and pba then
-			local rp, ra = place(pbp, pba)
-			st.pos, st.ang, st.phys = rp, ra, {}
-			for pi = 1, ent:GetPhysicsObjectCount() - 1 do
+			-- the joint places of this frame, moved to the object
+			local desired = {}
+			for pi = 0, ent:GetPhysicsObjectCount() - 1 do
 				local d = pb[pi]
 				local wp, wa = istable(d) and vec(d.Pos), istable(d) and ang(d.Ang)
 				if wp and wa then
-					local np, na = place(wp, wa)
-					local lp, la = WorldToLocal(np, na, rp, ra)
-					st.phys[pi] = { p = lp, a = la }
+					local dp, da = place(wp, wa)
+					desired[pi] = { p = dp, a = da }
+				end
+			end
+			-- A ragdoll keeps its own bone lengths, but the mocap actor's proportions differ
+			-- (and its bind pose is a T-pose while a HL2 model binds in an A-pose). The body
+			-- centres are rebuilt along the file's joint directions with the model's own
+			-- constraint lengths, and each body is turned from its bind direction to that
+			-- one. Using the file's places directly stretched the model, and the ragdoll
+			-- constraints then folded it into a ball.
+			local bodyPos = {}
+			local function bodyAt(pi)
+				if bodyPos[pi] then return bodyPos[pi] end
+				local d, p = desired[pi], baseBody[pi]
+				if not d then return nil end
+				local par = baseParent[pi]
+				if not par then
+					-- root: the body is offset from the pelvis bone by its bind offset,
+					-- turned with the root body
+					local off = p and baseBone[0] and (p.p - baseBone[0].p) or vector_origin
+					local c = baseChild[0]
+					if c and p and desired[c.i] then
+						off:Rotate(rotFromTo(c.bindDir, desired[c.i].p - d.p))
+					end
+					bodyPos[pi] = d.p + off
+					return bodyPos[pi]
+				end
+				if not (p and baseBody[par] and desired[par]) then
+					bodyPos[pi] = d.p
+					return d.p
+				end
+				local pp = bodyAt(par)
+				local src = d.p - desired[par].p
+				if src:LengthSqr() < 1e-8 then src = p.p - baseBody[par].p end
+				src:Normalize()
+				bodyPos[pi] = pp + src * (p.p - baseBody[par].p):Length()
+				return bodyPos[pi]
+			end
+			local function bodyAngle(pi)
+				local d, p = desired[pi], baseBody[pi]
+				if not (d and p) then return nil end
+				local c = baseChild[pi]
+				local q
+				if c and bodyPos[c.i] then
+					q = rotFromTo(c.bindDir, bodyPos[c.i] - bodyPos[pi])
 				else
-					st.phys[pi] = base.phys and base.phys[pi]
+					q = d.a
+				end
+				local R, P = Matrix(), Matrix()
+				R:SetAngles(q)
+				P:SetAngles(p.a)
+				return (R * P):GetAngles()
+			end
+			local rp = bodyAt(0)
+			local ra = rp and bodyAngle(0)
+			if rp and ra then
+				st.pos, st.ang, st.phys = rp, ra, {}
+				for pi = 1, ent:GetPhysicsObjectCount() - 1 do
+					local np = bodyAt(pi)
+					local na = np and bodyAngle(pi)
+					if np and na then
+						local lp, la = WorldToLocal(np, na, rp, ra)
+						st.phys[pi] = { p = lp, a = la }
+					else
+						st.phys[pi] = base.phys and base.phys[pi]
+					end
 				end
 			end
 		elseif not rag then
@@ -4696,7 +4841,8 @@ COMP:NetReceive("SMH", function(ply)
 		local ent = S.FindUID(ply, math.floor(tonumber(t.uid) or 0))
 		if not IsValid(ent) then return end
 		local err, n = smhImport(ply, math.floor(tonumber(t.op) or 0), src, tostring(t.ent or ""), ent,
-			{ start = tonumber(t.start) or 0, fps = tonumber(t.fps) or 0, world = t.world and true or false })
+			{ start = tonumber(t.start) or 0, fps = tonumber(t.fps) or 0, world = t.world and true or false,
+				moveTo = istable(t.moveTo) and t.moveTo or nil })
 		S.Notice(ply, err or ("#sa_smh_imported|" .. n), err and 1 or 2)
 	elseif action == 2 then
 		fileName = SPeditor.SafeName(fileName)

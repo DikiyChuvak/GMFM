@@ -178,8 +178,90 @@ function UI.BVHAutoMap(bvh, ent)
 	return out
 end
 
+-- Exact ValveBiped names for the standard BVH/Mixamo joints: the part matcher can pick a
+-- helper bone (Elbow, Ulna, Bicep) or the wrong side; the main skeleton is better by name.
+-- The ValveBiped bind of the standard player skeleton (world at the origin, angle 0).
+-- Reading GetBoneMatrix from a prop_dynamic gives the idle pose, not the bind; the
+-- retarget must use this reference. Names, so male_05 and custom ValveBiped models work.
+local VB_BIND = {
+	["ValveBiped.Bip01_Pelvis"] = { p = { 0.531266, -0.002346, 38.566914 }, a = { 0.000000, 89.999992, 89.999977 } },
+	["ValveBiped.Bip01_Spine"] = { p = { -2.450633, -0.002346, 41.912045 }, a = { -85.056213, 179.999588, 90.000229 } },
+	["ValveBiped.Bip01_Spine1"] = { p = { -2.796670, -0.002343, 45.912476 }, a = { -83.381142, 179.999680, 90.000175 } },
+	["ValveBiped.Bip01_Spine2"] = { p = { -3.202434, -0.002341, 49.409309 }, a = { -89.129463, 179.997818, 90.001343 } },
+	["ValveBiped.Bip01_Spine4"] = { p = { -3.338275, -0.002336, 58.349281 }, a = { -79.749695, 0.000157, -90.000107 } },
+	["ValveBiped.Bip01_Neck1"] = { p = { -2.749912, -0.002334, 61.602871 }, a = { -56.803417, 0.000027, 89.999817 } },
+	["ValveBiped.Bip01_Head1"] = { p = { -0.782049, -0.002333, 64.610474 }, a = { -80.098686, 0.000164, 89.999748 } },
+	["ValveBiped.forward"] = { p = { 2.517171, -0.002341, 66.064835 }, a = { -4.098689, -0.000151, -0.000044 } },
+	["ValveBiped.Bip01_R_Clavicle"] = { p = { -1.994422, -1.939996, 60.175385 }, a = { 16.284851, -89.669662, 85.581627 } },
+	["ValveBiped.Bip01_R_UpperArm"] = { p = { -1.961061, -7.726189, 58.485020 }, a = { 49.712673, -94.167244, 176.818436 } },
+	["ValveBiped.Bip01_R_Forearm"] = { p = { -2.510480, -15.266850, 49.565807 }, a = { 49.781456, -88.813942, -179.094650 } },
+	["ValveBiped.Bip01_R_Hand"] = { p = { -2.357022, -22.679043, 40.798534 }, a = { 43.650902, -92.426750, 88.472130 } },
+	["ValveBiped.Anim_Attachment_RH"] = { p = { -2.434596, -23.431126, 37.712723 }, a = { 46.327789, 89.786140, -178.399017 } },
+	["ValveBiped.Bip01_L_Clavicle"] = { p = { -1.994419, 1.935325, 60.175381 }, a = { 16.284901, 89.669785, 90.302895 } },
+	["ValveBiped.Bip01_L_UpperArm"] = { p = { -1.961072, 7.721516, 58.485008 }, a = { 49.712646, 94.167694, 3.181997 } },
+	["ValveBiped.Bip01_L_Forearm"] = { p = { -2.510549, 15.262175, 49.565800 }, a = { 49.781437, 88.814392, -0.904885 } },
+	["ValveBiped.Bip01_L_Hand"] = { p = { -2.357150, 22.674332, 40.798527 }, a = { 43.651066, 92.427147, 92.001015 } },
+	["ValveBiped.Anim_Attachment_LH"] = { p = { -2.448863, 23.426104, 37.713028 }, a = { -46.312325, 89.529472, -177.903763 } },
+	["ValveBiped.Bip01_R_Thigh"] = { p = { 0.531266, -3.892792, 38.566914 }, a = { 87.174980, -173.925751, 96.081642 } },
+	["ValveBiped.Bip01_R_Calf"] = { p = { -0.343459, -3.985875, 20.740440 }, a = { 84.888397, -176.653534, 93.359848 } },
+	["ValveBiped.Bip01_R_Foot"] = { p = { -1.813280, -4.071821, 4.280920 }, a = { 33.499229, -3.000673, -89.694641 } },
+	["ValveBiped.Bip01_R_Toe0"] = { p = { 3.915578, -4.372125, 0.483976 }, a = { 0.016746, -3.000171, -94.405426 } },
+	["ValveBiped.Bip01_L_Thigh"] = { p = { 0.531267, 3.888100, 38.566914 }, a = { 87.174927, 173.925491, 83.918076 } },
+	["ValveBiped.Bip01_L_Calf"] = { p = { -0.343472, 3.981190, 20.740433 }, a = { 84.887756, 176.653732, 86.640366 } },
+	["ValveBiped.Bip01_L_Foot"] = { p = { -1.813476, 4.067141, 4.280920 }, a = { 33.499954, 3.000678, -89.692581 } },
+	["ValveBiped.Bip01_L_Toe0"] = { p = { 3.915334, 4.367443, 0.483904 }, a = { 0.017468, 3.000166, -90.161804 } },
+	["ValveBiped.Bip01_L_Finger2"] = { p = { -2.048933, 25.458216, 38.077366 }, a = { 77.066681, 103.030037, 106.928413 } },
+	["ValveBiped.Bip01_L_Finger21"] = { p = { -2.135706, 25.833178, 36.401409 }, a = { 80.491402, -118.537598, -115.302483 } },
+	["ValveBiped.Bip01_L_Finger22"] = { p = { -2.231134, 25.657696, 35.208851 }, a = { 68.586243, -104.429977, -101.608383 } },
+	["ValveBiped.Bip01_L_Finger1"] = { p = { -1.144803, 25.397293, 37.999352 }, a = { 74.111511, 87.184334, 106.989784 } },
+	["ValveBiped.Bip01_L_Finger11"] = { p = { -1.121680, 25.867445, 36.345612 }, a = { 82.636917, -149.956146, -130.976364 } },
+	["ValveBiped.Bip01_L_Finger12"] = { p = { -1.243675, 25.796885, 35.255020 }, a = { 69.829796, -122.934631, -104.526253 } },
+	["ValveBiped.Bip01_L_Finger0"] = { p = { -1.063920, 23.042446, 39.956688 }, a = { 52.502548, 2.461780, -67.327843 } },
+	["ValveBiped.Bip01_L_Finger01"] = { p = { 0.024563, 23.089243, 38.536709 }, a = { 64.383713, 13.194300, -58.174446 } },
+	["ValveBiped.Bip01_L_Finger02"] = { p = { 0.532625, 23.208355, 37.448345 }, a = { 77.392792, 67.652969, -6.141796 } },
+	["ValveBiped.Bip01_R_Finger2"] = { p = { -2.046648, -25.463099, 38.077503 }, a = { 77.066498, -103.029015, 73.466156 } },
+	["ValveBiped.Bip01_R_Finger21"] = { p = { -2.133416, -25.838068, 36.401546 }, a = { 80.491684, 118.536438, -64.331367 } },
+	["ValveBiped.Bip01_R_Finger22"] = { p = { -2.228837, -25.662588, 35.208984 }, a = { 68.586403, 104.430244, -78.032616 } },
+	["ValveBiped.Bip01_R_Finger1"] = { p = { -1.146459, -25.402073, 37.999565 }, a = { 74.110970, -87.182487, 73.421410 } },
+	["ValveBiped.Bip01_R_Finger11"] = { p = { -1.123320, -25.872238, 36.345829 }, a = { 82.637123, 149.959671, -48.637875 } },
+	["ValveBiped.Bip01_R_Finger12"] = { p = { -1.245315, -25.801689, 35.255234 }, a = { 69.829895, 122.935104, -75.102150 } },
+	["ValveBiped.Bip01_R_Finger0"] = { p = { -1.063415, -23.047132, 39.956696 }, a = { 52.502357, -2.461940, -112.398369 } },
+	["ValveBiped.Bip01_R_Finger01"] = { p = { 0.025072, -23.093933, 38.536720 }, a = { 64.383034, -13.193994, -121.558388 } },
+	["ValveBiped.Bip01_R_Finger02"] = { p = { 0.533147, -23.213045, 37.448360 }, a = { 77.392639, -67.648872, -173.604538 } },
+}
+
+local VALVE_BONES = {
+	Hips = "ValveBiped.Bip01_Pelvis", Spine = "ValveBiped.Bip01_Spine",
+	Spine1 = "ValveBiped.Bip01_Spine1", Spine2 = "ValveBiped.Bip01_Spine2",
+	Neck = "ValveBiped.Bip01_Neck1", Head = "ValveBiped.Bip01_Head1",
+	LeftShoulder = "ValveBiped.Bip01_L_Clavicle", LeftArm = "ValveBiped.Bip01_L_UpperArm",
+	LeftForeArm = "ValveBiped.Bip01_L_Forearm", LeftHand = "ValveBiped.Bip01_L_Hand",
+	RightShoulder = "ValveBiped.Bip01_R_Clavicle", RightArm = "ValveBiped.Bip01_R_UpperArm",
+	RightForeArm = "ValveBiped.Bip01_R_Forearm", RightHand = "ValveBiped.Bip01_R_Hand",
+	LeftUpLeg = "ValveBiped.Bip01_L_Thigh", LeftLeg = "ValveBiped.Bip01_L_Calf",
+	LeftFoot = "ValveBiped.Bip01_L_Foot", LeftToeBase = "ValveBiped.Bip01_L_Toe0",
+	RightUpLeg = "ValveBiped.Bip01_R_Thigh", RightLeg = "ValveBiped.Bip01_R_Calf",
+	RightFoot = "ValveBiped.Bip01_R_Foot", RightToeBase = "ValveBiped.Bip01_R_Toe0",
+	LeftHandThumb1 = "ValveBiped.Bip01_L_Finger0", LeftHandThumb2 = "ValveBiped.Bip01_L_Finger01", LeftHandThumb3 = "ValveBiped.Bip01_L_Finger02",
+	LeftHandIndex1 = "ValveBiped.Bip01_L_Finger1", LeftHandIndex2 = "ValveBiped.Bip01_L_Finger11", LeftHandIndex3 = "ValveBiped.Bip01_L_Finger12",
+	LeftHandMiddle1 = "ValveBiped.Bip01_L_Finger2", LeftHandMiddle2 = "ValveBiped.Bip01_L_Finger21", LeftHandMiddle3 = "ValveBiped.Bip01_L_Finger22",
+	LeftHandRing1 = "ValveBiped.Bip01_L_Finger3", LeftHandRing2 = "ValveBiped.Bip01_L_Finger31", LeftHandRing3 = "ValveBiped.Bip01_L_Finger32",
+	LeftHandPinky1 = "ValveBiped.Bip01_L_Finger4", LeftHandPinky2 = "ValveBiped.Bip01_L_Finger41", LeftHandPinky3 = "ValveBiped.Bip01_L_Finger42",
+	RightHandThumb1 = "ValveBiped.Bip01_R_Finger0", RightHandThumb2 = "ValveBiped.Bip01_R_Finger01", RightHandThumb3 = "ValveBiped.Bip01_R_Finger02",
+	RightHandIndex1 = "ValveBiped.Bip01_R_Finger1", RightHandIndex2 = "ValveBiped.Bip01_R_Finger11", RightHandIndex3 = "ValveBiped.Bip01_R_Finger12",
+	RightHandMiddle1 = "ValveBiped.Bip01_R_Finger2", RightHandMiddle2 = "ValveBiped.Bip01_R_Finger21", RightHandMiddle3 = "ValveBiped.Bip01_R_Finger22",
+	RightHandRing1 = "ValveBiped.Bip01_R_Finger3", RightHandRing2 = "ValveBiped.Bip01_R_Finger31", RightHandRing3 = "ValveBiped.Bip01_R_Finger32",
+	RightHandPinky1 = "ValveBiped.Bip01_R_Finger4", RightHandPinky2 = "ValveBiped.Bip01_R_Finger41", RightHandPinky3 = "ValveBiped.Bip01_R_Finger42",
+}
+
 local function findBone(ent, name, map)
 	if map and map[name] ~= nil then return map[name] end
+	local vb = VALVE_BONES[name]
+	if vb then
+		for i = 0, ent:GetBoneCount() - 1 do
+			if ent:GetBoneName(i) == vb then return i end
+		end
+	end
 	local n = norm(name)
 	if n == "" then return nil end
 	local best, bestScore = nil, 0
@@ -281,53 +363,136 @@ end
 
 -- The same permutation for a turn: the basis vectors go through it and the matrix gives the
 -- angles back (a plain Angle(rx, ry, rz) would keep the file's axes).
-local function mapAngle(a, map)
-	local m = Matrix()
-	m:SetAngles(a)
-	local f, r, u = map(m:GetForward()), map(m:GetRight()), map(m:GetUp())
-	local out = Matrix()
-	out:SetForward(f)
-	out:SetRight(r)
-	out:SetUp(u)
-	return out:GetAngles()
+-- The axes of the file to the game's: Y-up (x y z -> z x y), X-up (y z x), Z-up as is.
+local AXIS_INDEX = { { 2, 3, 1 }, { 3, 1, 2 }, { 1, 2, 3 } }
+-- A turn in the file's axes seen in the game's axes is P * R * P^-1 (both sides), not P * R:
+-- mapping only the columns left a constant quarter-turn and laid the model on its side.
+local function mapRot(m, up)
+	local p = AXIS_INDEX[up]
+	if not p then return m end
+	local out = {}
+	for i = 1, 3 do
+		out[i] = {}
+		for j = 1, 3 do out[i][j] = m[p[i]][p[j]] end
+	end
+	return out
+end
+local function matMul(a, b)
+	local r = { {}, {}, {} }
+	for i = 1, 3 do
+		for j = 1, 3 do
+			r[i][j] = a[i][1] * b[1][j] + a[i][2] * b[2][j] + a[i][3] * b[3][j]
+		end
+	end
+	return r
+end
+local function matVec(m, v)
+	return Vector(
+		m[1][1] * v.x + m[1][2] * v.y + m[1][3] * v.z,
+		m[2][1] * v.x + m[2][2] * v.y + m[2][3] * v.z,
+		m[3][1] * v.x + m[3][2] * v.y + m[3][3] * v.z)
+end
+local function rotMatrix(axis, deg)
+	local a = math.rad(deg)
+	local c, s = math.cos(a), math.sin(a)
+	if axis == "X" then return { { 1, 0, 0 }, { 0, c, -s }, { 0, s, c } } end
+	if axis == "Y" then return { { c, 0, s }, { 0, 1, 0 }, { -s, 0, c } } end
+	return { { c, -s, 0 }, { s, c, 0 }, { 0, 0, 1 } }
+end
+local function matColumn(m, c)
+	return Vector(m[1][c], m[2][c], m[3][c])
+end
+local function matAngle(m)
+	-- GMod's right is the negated second column of the right-handed basis
+	local f, u = matColumn(m, 1), matColumn(m, 3)
+	local r = matColumn(m, 2)
+	r = Vector(-r.x, -r.y, -r.z)
+	local gm = Matrix()
+	gm:SetForward(f)
+	gm:SetRight(r)
+	gm:SetUp(u)
+	return gm:GetAngles()
 end
 
--- world transforms of the joints at one frame: offsets, the channel rotations in the order the
--- file gives them, and the parent chain. map — the file's axes to the game's (nil: Z-up).
-local function frameTransforms(bvh, vals, map)
-	local pos, ang, world = {}, {}, {}
+-- shortest-arc turn from a to b (proper rotation; the second column is negated for GMod)
+local function rotFromTo(a, b)
+	local an, bn = a:GetNormalized(), b:GetNormalized()
+	local d = math.Clamp(an:Dot(bn), -1, 1)
+	if d > 0.999999 then return Angle(0, 0, 0) end
+	local axis = an:Cross(bn)
+	if axis:LengthSqr() < 1e-12 then
+		axis = an:Cross(Vector(0, 0, 1))
+		if axis:LengthSqr() < 1e-12 then axis = an:Cross(Vector(1, 0, 0)) end
+	end
+	axis:Normalize()
+	local ang = math.acos(d)
+	local c, s = math.cos(ang), math.sin(ang)
+	local x, y, z = axis.x, axis.y, axis.z
+	local m = {
+		{ c + x * x * (1 - c), x * y * (1 - c) - z * s, x * z * (1 - c) + y * s },
+		{ y * x * (1 - c) + z * s, c + y * y * (1 - c), y * z * (1 - c) - x * s },
+		{ z * x * (1 - c) - y * s, z * y * (1 - c) + x * s, c + z * z * (1 - c) },
+	}
+	local gm = Matrix()
+	gm:SetForward(Vector(m[1][1], m[2][1], m[3][1]))
+	gm:SetRight(Vector(-m[1][2], -m[2][2], -m[3][2]))
+	gm:SetUp(Vector(m[1][3], m[2][3], m[3][3]))
+	return gm:GetAngles()
+end
+local function axisAngleMatrix(axis, deg)
+	local a = math.rad(deg)
+	local c, s = math.cos(a), math.sin(a)
+	local x, y, z = axis.x, axis.y, axis.z
+	local m = {
+		{ c + x * x * (1 - c), x * y * (1 - c) - z * s, x * z * (1 - c) + y * s },
+		{ y * x * (1 - c) + z * s, c + y * y * (1 - c), y * z * (1 - c) - x * s },
+		{ z * x * (1 - c) - y * s, z * y * (1 - c) + x * s, c + z * z * (1 - c) },
+	}
+	local gm = Matrix()
+	gm:SetForward(Vector(m[1][1], m[2][1], m[3][1]))
+	gm:SetRight(Vector(-m[1][2], -m[2][2], -m[3][2]))
+	gm:SetUp(Vector(m[1][3], m[2][3], m[3][3]))
+	return gm
+end
+
+-- world transforms of the joints at one frame. Positions are built in file axes and mapped
+-- once; turns are conjugated P * R * P^-1.
+local function frameTransforms(bvh, vals, map, up)
+	local pos, rot = {}, {}
 	local vi = 1
 	for _, j in ipairs(bvh.joints) do
 		local px, py, pz = 0, 0, 0
-		local rot = Matrix()
+		local R = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }
 		for _, ch in ipairs(j.channels) do
 			local v = tonumber(vals[vi]) or 0; vi = vi + 1
 			if ch == "Xposition" then px = v elseif ch == "Yposition" then py = v elseif ch == "Zposition" then pz = v
-			elseif ch == "Xrotation" then
-				local r = Matrix(); r:SetAngles(Angle(v, 0, 0)); rot = rot * r
-			elseif ch == "Yrotation" then
-				local r = Matrix(); r:SetAngles(Angle(0, v, 0)); rot = rot * r
-			elseif ch == "Zrotation" then
-				local r = Matrix(); r:SetAngles(Angle(0, 0, v)); rot = rot * r
+			elseif ch == "Xrotation" then R = matMul(R, rotMatrix("X", v))
+			elseif ch == "Yrotation" then R = matMul(R, rotMatrix("Y", v))
+			elseif ch == "Zrotation" then R = matMul(R, rotMatrix("Z", v))
 			end
 		end
-		local localPos = Vector(j.offset.x + px, j.offset.y + py, j.offset.z + pz)
-		local m = Matrix()
-		m:Set(rot)
-		if j.parent and world[j.parent] then
-			m = world[j.parent] * rot
-			m:SetTranslation(world[j.parent] * localPos)
+		local hasPos = false
+		for _, ch in ipairs(j.channels) do
+			if ch == "Xposition" or ch == "Yposition" or ch == "Zposition" then hasPos = true break end
+		end
+		local localPos
+		if not j.parent and hasPos then
+			localPos = Vector(px, py, pz)
 		else
-			m:SetTranslation(localPos)
+			localPos = Vector(j.offset.x + px, j.offset.y + py, j.offset.z + pz)
 		end
-		world[j] = m
-		pos[j], ang[j] = m:GetTranslation(), m:GetAngles()
+		if j.parent and pos[j.parent] then
+			pos[j] = pos[j.parent] + matVec(rot[j.parent], localPos)
+			rot[j] = matMul(rot[j.parent], R)
+		else
+			pos[j] = localPos
+			rot[j] = R
+		end
 	end
-	if map then
-		for j in pairs(pos) do
-			pos[j] = map(pos[j])
-			ang[j] = mapAngle(ang[j], map)
-		end
+	local ang = {}
+	for j in pairs(pos) do
+		if map then pos[j] = map(pos[j]) end
+		ang[j] = matAngle(mapRot(rot[j], up))
 	end
 	return pos, ang
 end
@@ -363,11 +528,28 @@ local function autoScale(ent, bvh, mapping)
 			end
 		end
 	end
-	if #ratios < 3 then return 1 end
+	if #ratios < 3 then return nil end
 	table.sort(ratios)
 	local s = ratios[math.floor((#ratios + 1) / 2)]
-	if not s or s ~= s or s < 0.05 or s > 20 then return 1 end
+	if not s or s ~= s or s < 0.005 or s > 500 then return nil end
 	return s
+end
+
+-- no usable limb pairs: the rest height tells the units (metres, inches, centimetres)
+local function unitScale(bvh)
+	local rest = restPositions(bvh)
+	local root = bvh.joints[1]
+	if not root then return 1 end
+	local head
+	for _, j in ipairs(bvh.joints) do
+		if string.find(string.lower(j.name or ""), "head", 1, true) then head = j break end
+	end
+	if not head or not rest[head] or not rest[root] then return 1 end
+	local h = (rest[head] - rest[root]):Length()
+	if h <= 0 then return 1 end
+	if h < 3 then return 39.3701 end
+	if h < 40 then return 1 end
+	return 1 / 2.54
 end
 
 local function vecOut(v) return { v.x, v.y, v.z } end
@@ -385,7 +567,7 @@ function UI.ImportBVH(path, ent, start, mapping)
 	-- scale.
 	local up = upAxis(bvh)
 	local axisFn = up ~= 3 and axisMap(up) or nil
-	local scale = autoScale(ent, bvh, map)
+	local scale = autoScale(ent, bvh, map) or unitScale(bvh)
 
 	local model = string.GetFileFromFilename(ent:GetModel() or "")
 	local out = { Map = game.GetMap(), Entities = { { Model = model, Frames = {} } } }
@@ -393,9 +575,78 @@ function UI.ImportBVH(path, ent, start, mapping)
 	-- the bodies), not bone manipulations — manipulations do not move the bodies and the model
 	-- stayed in its T-pose. A model with a skeleton but no physics uses the bone offsets.
 	local rag = C.IsRagdoll(ent)
+	local rootJ = bvh.joints[1]
+	local baseBone, baseRot, Lbind, boneJoint, boneChild, baseRootB, rootBi, basePhysAng, baseEntP, baseEntA
+	-- unique joint -> bone map: two joints must not take the same model bone
+	local jointBone, usedBones = {}, {}
+	for _, jd in ipairs(bvh.joints) do
+		local bi = findBone(ent, jd.name, map)
+		if bi and not usedBones[bi] then jointBone[jd] = bi; usedBones[bi] = true end
+	end
+	boneJoint = {}
+	for jd, bi in pairs(jointBone) do boneJoint[bi] = boneJoint[bi] or jd end
+	boneChild = {}
+	for jd, bi in pairs(jointBone) do
+		local pb = ent:GetBoneParent(bi)
+		if pb and pb >= 0 and not boneChild[pb] then boneChild[pb] = bi end
+	end
+	rootBi = rootJ and jointBone[rootJ]
+	if not rag then
+		baseEntP, baseEntA = ent:GetPos(), ent:GetAngles()
+		-- a clean bind: reset manipulations, stop the sequence, rebuild the bone cache
+		if ent.SetPlaybackRate then pcall(ent.SetPlaybackRate, ent, 0) end
+		if ent.SetCycle then pcall(ent.SetCycle, ent, 0) end
+		for b = 0, ent:GetBoneCount() - 1 do
+			ent:ManipulateBonePosition(b, vector_origin)
+			ent:ManipulateBoneAngles(b, angle_zero)
+			ent:ManipulateBoneScale(b, Vector(1, 1, 1))
+		end
+		if ent.InvalidateBoneCache then pcall(ent.InvalidateBoneCache, ent) end
+		if ent.SetupBones then pcall(ent.SetupBones, ent) end
+		baseBone = {}
+		for b = 0, ent:GetBoneCount() - 1 do
+			local nm = ent:GetBoneName(b)
+			local vb = VB_BIND[nm]
+			if vb then
+				local rot = Matrix(); rot:SetAngles(Angle(vb.a[1], vb.a[2], vb.a[3]))
+				local world = Matrix(); world:SetAngles(baseEntA)
+				local p = Vector(vb.p); p:Rotate(baseEntA); p = p + baseEntP
+				baseBone[b] = { p = p, a = (world * rot):GetAngles() }
+			else
+				local m = ent.GetBoneMatrix and ent:GetBoneMatrix(b)
+				if m then
+					baseBone[b] = { p = m:GetTranslation(), a = m:GetAngles() }
+				else
+					local p, a = ent:GetBonePosition(b)
+					if p then baseBone[b] = { p = p, a = a } end
+				end
+			end
+		end
+		baseRootB = rootBi and baseBone[rootBi]
+		baseRot = {}
+		for b, v in pairs(baseBone) do
+			local m = Matrix(); m:SetAngles(v.a)
+			baseRot[b] = m
+		end
+		Lbind = {}
+		for b, br in pairs(baseRot) do
+			local pb = ent:GetBoneParent(b)
+			Lbind[b] = (pb and pb >= 0 and baseRot[pb]) and (baseRot[pb]:GetInverseTR() * br) or br
+		end
+	else
+		basePhysAng = {}
+		for pi = 0, ent:GetPhysicsObjectCount() - 1 do
+			local p = ent:GetPhysicsObjectNum(pi)
+			if IsValid(p) then basePhysAng[pi] = p:GetAngles() end
+		end
+	end
+	local restAll = restPositions(bvh)
+	local rootRest = rootJ and restAll[rootJ]
+	if rootRest and axisFn then rootRest = axisFn(rootRest) end
+	local firstRoot = frameTransforms(bvh, bvh.frames[1], axisFn, up)[rootJ]
 	local used = 0
 	for i, vals in ipairs(bvh.frames) do
-		local pos, ang = frameTransforms(bvh, vals, axisFn)
+		local pos, ang = frameTransforms(bvh, vals, axisFn, up)
 		if scale ~= 1 and bvh.joints[1] then
 			local rp = pos[bvh.joints[1]]
 			for j in pairs(pos) do pos[j] = rp + (pos[j] - rp) * scale end
@@ -404,11 +655,15 @@ function UI.ImportBVH(path, ent, start, mapping)
 		if rag then
 			local pb = {}
 			for j, jd in ipairs(bvh.joints) do
-				local bi = findBone(ent, jd.name, map)
+				local bi = jointBone[jd]
 				if bi then
 					local pi = SPeditor.PhysOfBoneUp(ent, bi)
 					if pi and not pb[pi] then
-						pb[pi] = { Pos = vecOut(pos[jd]), Ang = angOut(ang[jd]) }
+						local Rj = Matrix(); Rj:SetAngles(ang[jd])
+						local Bp = basePhysAng and basePhysAng[pi] and Matrix() or nil
+						if Bp then Bp:SetAngles(basePhysAng[pi]) end
+						local wa = Bp and (Rj * Bp):GetAngles() or ang[jd]
+						pb[pi] = { Pos = vecOut(pos[jd]), Ang = angOut(wa) }
 						used = used + 1
 					end
 				end
@@ -422,15 +677,82 @@ function UI.ImportBVH(path, ent, start, mapping)
 			end
 			ed = { physbones = pb }
 		else
-			local bones = {}
-			for j, jd in ipairs(bvh.joints) do
-				local bi = findBone(ent, jd.name, map)
-				if bi then
-					bones[bi] = { Pos = vecOut(pos[jd]), Ang = angOut(ang[jd]), Scale = { 1, 1, 1 } }
-					used = used + 1
+			-- A joint's world turn is its own world orientation (the file's rest turns are
+			-- zero); the target bone's world turn is that turn applied to its bind. The local
+			-- turn is solved in the bind, which keeps the twist and works for wrists too.
+			local bones, Drel = {}, {}
+			local finite = {}
+			local function getDrel(b)
+				if Drel[b] ~= nil then return Drel[b] end
+				if finite[b] then return nil end
+				finite[b] = true
+				local pb = ent:GetBoneParent(b)
+				local jd = boneJoint[b]
+				local d
+				if b == rootBi and baseRootB then
+					local Rroot = Matrix(); Rroot:SetAngles(ang[rootJ])
+					local Broot = Matrix(); Broot:SetAngles(baseRootB.a)
+					d = Rroot * Broot
+				elseif jd and baseBone[b] then
+					local Rj = Matrix(); Rj:SetAngles(ang[jd])
+					local Bb = Matrix(); Bb:SetAngles(baseBone[b].a)
+					local cb = boneChild[b]
+					local cjd = cb and boneJoint[cb]
+					if cjd and pos[jd] and pos[cjd] then
+						local sdir = pos[cjd] - pos[jd]
+						if sdir:LengthSqr() > 1e-8 then
+							sdir:Normalize()
+							local tdir = Bb:GetForward()
+							local q = rotFromTo(tdir, sdir)
+							local qm = Matrix(); qm:SetAngles(q)
+							local tup = Bb:GetUp(); tup:Rotate(q)
+							local sup = Rj:GetUp()
+							if math.abs(sup:Dot(sdir)) > 0.95 then sup = Rj:GetRight() end
+							local function plane(v)
+								local k = v:Dot(sdir)
+								return (v - sdir * k):GetNormalized()
+							end
+							local tu, su = plane(tup), plane(sup)
+							local tw = math.deg(math.atan2(tu:Cross(su):Dot(sdir), tu:Dot(su)))
+							d = axisAngleMatrix(sdir, tw) * qm * Bb
+						else
+							d = Rj * Bb
+						end
+					else
+						d = Rj * Bb
+					end
+				elseif pb and pb >= 0 and Lbind[b] then
+					local pd = getDrel(pb)
+					if pd then d = pd * Lbind[b] end
+				end
+				Drel[b] = d
+				return d
+			end
+			if rootBi and baseRootB and getDrel(rootBi) then
+				local Broot = Matrix(); Broot:SetAngles(baseRootB.a)
+				local M = Broot:GetInverseTR() * Drel[rootBi]
+				bones[rootBi] = { Pos = { 0, 0, 0 }, Ang = angOut(M:GetAngles()), Scale = { 1, 1, 1 } }
+			end
+			for b = 0, ent:GetBoneCount() - 1 do
+				if b ~= rootBi and boneJoint[b] and Lbind[b] then
+					local d = getDrel(b)
+					local pb = ent:GetBoneParent(b)
+					local pd = pb and pb >= 0 and getDrel(pb) or nil
+					if d and pd then
+						local M = Lbind[b]:GetInverseTR() * (pd:GetInverseTR() * d)
+						bones[b] = { Pos = { 0, 0, 0 }, Ang = angOut(M:GetAngles()), Scale = { 1, 1, 1 } }
+						used = used + 1
+					end
 				end
 			end
-			ed = { bones = bones }
+			-- root travel on the floor plane: the model walks, but its feet stay at the placed
+			-- height. Vertical Hips motion would lift it off the floor.
+			local entP, entA = baseEntP, baseEntA
+			if rootJ and rootRest then
+				local delta = (pos[rootJ] - firstRoot) * scale
+				entP = baseEntP + Vector(delta.x, delta.y, 0)
+			end
+			ed = { position = { Pos = vecOut(entP), Ang = angOut(entA) }, bones = bones }
 		end
 		out.Entities[1].Frames[#out.Entities[1].Frames + 1] = {
 			Position = i, EntityData = ed,
@@ -454,11 +776,19 @@ end
 function UI.OpenBVH()
 	local f = vgui.Create("DFrame")
 	f:SetTitle(L("bvh_import"))
-	f:SetSize(480, 380)
+	f:SetSize(480, 440)
 	f:Center()
 	f:SetPos(math.max(8, f:GetX() + 80), math.max(8, f:GetY() + 60))
 	f:MakePopup()
 	if f.GetTitleLabel and IsValid(f:GetTitleLabel()) then f:GetTitleLabel():SetFont("SPeditor.Bold") end
+	local experimental = vgui.Create("DLabel", f)
+	experimental:Dock(TOP)
+	experimental:DockMargin(10, 6, 10, 2)
+	experimental:SetFont("SPeditor.Small")
+	experimental:SetText(L("bvh_experimental"))
+	experimental:SetTextColor(Color(255, 190, 80))
+	experimental:SetWrap(true)
+	experimental:SetAutoStretchVertical(true)
 	local list = vgui.Create("DListView", f)
 	list:Dock(FILL)
 	list:DockMargin(8, 8, 8, 8)
