@@ -708,6 +708,8 @@ end)
 
 -- "Physics off / on" of a character (the object menu)
 function SA.TogglePhysics(ent)
+	-- a failed transfer used to leave physJob set and block every later switch
+	if physJob and RealTime() - (physJob.t or 0) > 15 then physJob = nil end
 	if physJob or not IsValid(ent) or C.IsAux(ent) or (ent:GetBoneCount() or 0) < 2 then return end
 	local toRag = not C.IsRagdoll(ent)
 	if toRag and not util.IsValidRagdoll(ent:GetModel() or "") then
@@ -715,7 +717,7 @@ function SA.TogglePhysics(ent)
 		return
 	end
 	Derma_Query(L(toRag and "phys_on_q" or "phys_off_q"), "GM:FM", L("yes"), function()
-		physJob = { old = ent, frame0 = SA.frame }
+		physJob = { old = ent, frame0 = SA.frame, t = RealTime() }
 		COMP:NetStart("Phys")
 		net.WriteUInt(1, 2)
 		net.WriteEntity(ent)

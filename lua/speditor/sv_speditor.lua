@@ -1095,8 +1095,11 @@ end
 function S.SetScale(ent, scale)
 	if not S.CanScale(ent) then return end
 	scale = SPeditor.Clamp(scale, 0.05, 10, 1)
-	if S.IsRagdoll(ent) or ent:GetBoneCount() > 1 then
-		ent:SetModelScale(1, 0)
+	if S.IsRagdoll(ent) then
+		-- never touch a ragdoll's engine scale: that moves its physics bodies
+		ent:SetNW2Float("SPeditor_ModelScale", scale)
+	elseif ent:GetBoneCount() > 1 then
+		if math.abs((ent:GetModelScale() or 1) - 1) > 0.001 then ent:SetModelScale(1, 0) end
 		ent:SetNW2Float("SPeditor_ModelScale", scale)
 	else
 		ent:SetModelScale(scale, 0)

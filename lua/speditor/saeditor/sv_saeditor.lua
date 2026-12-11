@@ -4920,6 +4920,9 @@ local function makeCounterpart(ply, ent)
 	local skin, groups = S.CaptureAppearance(ent)
 	S.ApplyAppearance(new, skin, groups)
 	S.ApplyLook(new, S.CaptureLook(ent))
+	-- the draw-time uniform scale of a bone model is not in the look: keep it across
+	-- Physics off / on, or the character would jump to another size
+	new:SetNW2Float("SPeditor_ModelScale", ent:GetNW2Float("SPeditor_ModelScale", 1) or 1)
 	for i = 0, math.min(ent:GetFlexNum(), new:GetFlexNum()) - 1 do new:SetFlexWeight(i, ent:GetFlexWeight(i)) end
 	S.Track(ply, new)
 	local name = ent.SPeditor_Name
