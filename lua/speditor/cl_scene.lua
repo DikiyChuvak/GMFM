@@ -305,17 +305,19 @@ end
 
 local function applyLook(e)
 	local st = e:GetNW2Vector("SPeditor_Stretch", ONE)
-	if e.SPStretch ~= st then
-		e.SPStretch = Vector(st.x, st.y, st.z)
+	local ms = e:GetNW2Float("SPeditor_ModelScale", 1) or 1
+	local total = Vector(st.x * ms, st.y * ms, st.z * ms)
+	if e.SPStretch ~= total then
+		e.SPStretch = total
 		e.SPBounds = e.SPBounds or { e:GetRenderBounds() }
-		if st:DistToSqr(ONE) < 1e-6 then
+		if total:DistToSqr(ONE) < 1e-6 then
 			e:DisableMatrix("RenderMultiply")
 			e:SetRenderBounds(e.SPBounds[1], e.SPBounds[2])
 		else
 			local m = Matrix()
-			m:Scale(st)
+			m:Scale(total)
 			e:EnableMatrix("RenderMultiply", m)
-			e:SetRenderBounds(e.SPBounds[1] * st, e.SPBounds[2] * st)
+			e:SetRenderBounds(e.SPBounds[1] * total, e.SPBounds[2] * total)
 		end
 	end
 	local ns = e:GetNW2Bool("SPeditor_NoShadow", false)
@@ -534,7 +536,7 @@ end
 
 -- Full model scale per axis: the uniform one multiplied by the stretch
 function C.ScaleVec(ent)
-	return C.GetStretch(ent) * (ent:GetModelScale() or 1)
+	return C.GetStretch(ent) * C.ModelScale(ent)
 end
 
 -- Display name as in the object list
@@ -655,7 +657,14 @@ function C.AttachParent(ent)
 end
 
 function C.CanScale(ent)
-	return IsValid(ent) and not C.IsAux(ent) and not C.IsRagdoll(ent)
+	return IsValid(ent) and not C.IsAux(ent)
+end
+
+-- The scale of a bone model is a draw-time matrix (SPeditor_ModelScale); a static prop
+-- uses the engine's SetModelScale.
+function C.ModelScale(ent)
+	if not IsValid(ent) then return 1 end
+	return (ent:GetNW2Float("SPeditor_ModelScale", 1) or 1) * (ent:GetModelScale() or 1)
 end
 
 -- Delete everything selected as one history step
