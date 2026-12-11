@@ -3,7 +3,7 @@
 Scenes, animation and film inside Garry's Mod — close to a full port of Source Filmmaker.
 Called SPeditor until b0.1.
 
-[![Steam Workshop](https://img.shields.io/endpoint.svg?url=https%3A%2F%2Fshieldsio-steam-workshop.jross.me%2F3817852435%2Fsubscriptions-text)](https://steamcommunity.com/sharedfiles/filedetails/?id=3817852435)
+[![Workshop subscribers](https://img.shields.io/steam/subscriptions/3817852435?label=Workshop%20subscribers&logo=steam&color=1b2838)](https://steamcommunity.com/sharedfiles/filedetails/?id=3817852435)
 [Issues](https://github.com/DikiyChuvak/GMFM/issues) · [MIT](LICENSE)
 
 <br clear="left">
