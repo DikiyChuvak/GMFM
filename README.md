@@ -4,7 +4,6 @@ Scenes, animation and film inside Garry's Mod — close to a full port of Source
 Called SPeditor until b0.1.
 
 [![Steam Workshop](https://img.shields.io/endpoint.svg?url=https%3A%2F%2Fshieldsio-steam-workshop.jross.me%2F3817852435%2Fsubscriptions-text)](https://steamcommunity.com/sharedfiles/filedetails/?id=3817852435)
-[Issues](https://github.com/DikiyChuvak/GMFM/issues) · [MIT](LICENSE)
 
 <br clear="left">
 
