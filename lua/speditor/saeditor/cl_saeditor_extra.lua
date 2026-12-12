@@ -535,9 +535,14 @@ local function poseFor(job)
 	local old, new = job.old, job.new
 	local out = { phys = {}, soft = {}, shifts = {} }
 	if C.IsRagdoll(new) then
+		-- The new ragdoll has just reached this client and its bone names are still empty
+		-- (the same as for the rest model below): looking the old bone up by name then found
+		-- nothing and the pose was lost. Both objects are the same model, so the bone index
+		-- is the same; fall back to names only if the counts differ.
+		local sameBones = old:GetBoneCount() == new:GetBoneCount()
 		for b = 0, new:GetBoneCount() - 1 do
 			local pi = C.PhysIndexOfBone(new, b)
-			local ob = old:LookupBone(new:GetBoneName(b) or "")
+			local ob = sameBones and b or old:LookupBone(new:GetBoneName(b) or "")
 			local p, a
 			if ob then p, a = C.GetBoneWorld(old, ob) end
 			if pi and p and a then

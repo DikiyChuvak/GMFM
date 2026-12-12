@@ -4902,15 +4902,66 @@ local function makeCounterpart(ply, ent)
 	local toRag = not S.IsRagdoll(ent)
 	local model = ent:GetModel()
 	if toRag and not util.IsValidRagdoll(model) then return nil end
-	local pos = S.GetTransform(ent)
+	-- Anchor the switch on the pelvis, not on the entity origin: a ragdoll's root body is at
+	-- the pelvis, a prop_dynamic's origin is at the feet. Using the ragdoll root as the prop's
+	-- position lifted the character by the pelvis height, and the other way sank it.
+	local function pelvisOf(e)
+		local bone = e:LookupBone("ValveBiped.Bip01_Pelvis") or e:LookupBone("Hips")
+		if S.IsRagdoll(e) then
+			local root = e:GetPhysicsObjectNum(0)
+			if IsValid(root) then return root:GetPos() end
+		end
+		if bone then
+			-- GetBonePosition returns GetPos while the bone cache is empty (the server
+			-- right after Spawn); the matrix has the real bind pelvis
+			local m = e:GetBoneMatrix(bone)
+			if m then return m:GetTranslation() end
+			local p = e:GetBonePosition(bone)
+			if p and p ~= e:GetPos() then return p end
+		end
+		return e:GetPos()
+	end
+	local oldPelvis = pelvisOf(ent)
 	local new = ents.Create(toRag and "prop_ragdoll" or "prop_dynamic")
 	if not IsValid(new) then return nil end
 	new:SetModel(model)
-	new:SetPos(toRag and ent:GetPos() or pos)
+	-- both classes put the model at its origin, not at the pelvis: a prop_dynamic's SetPos is
+	-- the feet, and a ragdoll's Spawn puts the model's rest pose at that place and only then
+	-- moves the entity origin up to the pelvis (measured in game: SetPos(-100) gave the root
+	-- at -61.4 on the male_07 model)
+	new:SetPos(ent:GetPos())
 	new:SetAngles(toRag and ent:GetAngles() or angle_zero)
 	new:Spawn()
 	new:Activate()
 	S.Freeze(new)
+	if toRag then
+		-- Spawn moved the ragdoll up by the rest-pose pelvis height. Move every body back, so
+		-- the pelvis stays where the model without physics had it; SetPos on a ragdoll alone
+		-- would be reset by the physics (gmod wiki: use PhysObj:SetPos on every body).
+		local now = pelvisOf(new)
+		local d = now and (oldPelvis - now) or nil
+		if d and d:LengthSqr() > 0.01 then
+			for i = 0, new:GetPhysicsObjectCount() - 1 do
+				local p = new:GetPhysicsObjectNum(i)
+				if IsValid(p) then
+					p:EnableMotion(false)
+					p:SetPos(p:GetPos() + d, true)
+					p:Wake()
+				end
+			end
+		end
+	else
+		-- the prop's pelvis bone is above its origin; put the origin so the pelvis stays where
+		-- the ragdoll's pelvis was
+		local bone = new:LookupBone("ValveBiped.Bip01_Pelvis") or new:LookupBone("Hips")
+		local m = bone and new:GetBoneMatrix(bone)
+		local p = m and m:GetTranslation()
+		if not p and bone then
+			p = new:GetBonePosition(bone)
+			if p == new:GetPos() then p = nil end
+		end
+		if p then new:SetPos(oldPelvis - (p - new:GetPos())) end
+	end
 	S.StoreInit(new)
 	if not toRag then
 		new:SetPlaybackRate(0)
