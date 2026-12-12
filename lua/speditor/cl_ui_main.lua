@@ -258,6 +258,12 @@ local function buildViewport(title, key, pass)
 	local win, body = Dock.Create({ key = key, id = key, title = title, w = 600, h = 450, dockable = true,
 			icon = "icon16/monitor.png" })
 	win.minW, win.minH = UI.S(220), UI.S(160)
+	-- The viewport is the editor's background: a click on it (or on the empty world in it)
+	-- must not raise it over the tool windows — the BVH window, Render, the pickers, etc.
+	-- The dock class checks stayAtBack before its own MoveToFront; SetPopupStayAtBack stops
+	-- the engine from raising the focused popup as well.
+	win.stayAtBack = true
+	win:SetPopupStayAtBack(true)
 	-- the viewport state is kept on the page: the tab can be moved to another window
 	local vp = body
 	vp.pass = pass

@@ -123,6 +123,7 @@ end
 
 local function save(job)
 	if not job.rt then return end
+	if SPeditor.UI and SPeditor.UI.ForceNotifyPlace then SPeditor.UI.ForceNotifyPlace("br", 10) end
 	local alpha = SPeditor.Render and SPeditor.Render.Transparent and SPeditor.Render.Transparent() or false
 	local fmt = alpha and "png" or (job.format == "jpeg" and "jpeg" or "png")
 	if alpha then job.steam = nil end

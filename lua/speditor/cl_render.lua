@@ -37,17 +37,109 @@ local cvAlphaSpill = CreateClientConVar("gmfm_render_alpha_spill", "1", true, fa
 	"GM:FM transparent background: clean the colour at soft edges", 0, 1)
 local cvAlphaPreview = CreateClientConVar("gmfm_render_alpha_preview", "1", true, false,
 	"GM:FM transparent background: show the result over a checkerboard in the render preview", 0, 1)
+
+-- What fills the cut-out of an AlphaShot picture: nothing (a transparent PNG), one colour, or a
+-- palette of 2..4 colours blended along the chosen direction.
+local cvBgMode = CreateClientConVar("gmfm_render_bg_mode", "none", true, false,
+	"GM:FM AlphaShot background: none, color or palette")
+local cvBgColor = CreateClientConVar("gmfm_render_bg_color", "40,40,40", true, false,
+	"GM:FM AlphaShot background colour, R,G,B")
+local cvBgColors = CreateClientConVar("gmfm_render_bg_colors", "40,40,40|255,255,255|40,40,40|255,255,255", true, false,
+	"GM:FM AlphaShot background palette, up to four R,G,B colours separated by |")
+local cvBgCount = CreateClientConVar("gmfm_render_bg_count", "2", true, false,
+	"GM:FM AlphaShot background palette: colours used (2..4)", 2, 4)
+local cvBgDir = CreateClientConVar("gmfm_render_bg_dir", "v", true, false,
+	"GM:FM AlphaShot background gradient: v (vertical), h (horizontal), d (diagonal)")
 local alphaAllowed = true
 -- called as the Render window switches tabs and as a video frame is shot
 function R.SetAlphaAllowed(on) alphaAllowed = on and true or false end
 function R.AlphaAllowed() return alphaAllowed end
 function R.Transparent() return alphaAllowed and cvAlpha:GetBool() end
 function R.AlphaPreview() return cvAlphaPreview:GetBool() end
+local function parseColor(str, fallback)
+	if isstring(str) then
+		local r, g, b = string.match(str, "(%d+)[%s,]+(%d+)[%s,]+(%d+)")
+		if r then
+			return Color(math.Clamp(tonumber(r), 0, 255), math.Clamp(tonumber(g), 0, 255), math.Clamp(tonumber(b), 0, 255))
+		end
+	end
+	return fallback
+end
+
+local function colorString(c)
+	return string.format("%d,%d,%d", math.Clamp(c.r, 0, 255), math.Clamp(c.g, 0, 255), math.Clamp(c.b, 0, 255))
+end
+
+function R.BackgroundMode()
+	local m = cvBgMode:GetString()
+	return (m == "color" or m == "palette") and m or "none"
+end
+function R.BackgroundColor()
+	return parseColor(cvBgColor:GetString(), Color(40, 40, 40))
+end
+function R.BackgroundCount()
+	return math.Clamp(cvBgCount:GetInt(), 2, 4)
+end
+function R.BackgroundDir()
+	local d = cvBgDir:GetString()
+	return (d == "h" or d == "d") and d or "v"
+end
+-- the four slots shown in the window; the palette uses the first R.BackgroundCount() of them
+function R.BackgroundPaletteSlots()
+	local out = {}
+	for part in string.gmatch(cvBgColors:GetString() or "", "[^|]+") do
+		local c = parseColor(part, nil)
+		if c then out[#out + 1] = c end
+		if #out >= 4 then break end
+	end
+	while #out < 4 do out[#out + 1] = (#out == 0) and Color(40, 40, 40) or Color(255, 255, 255) end
+	return out
+end
+function R.BackgroundPalette()
+	local slots = R.BackgroundPaletteSlots()
+	local out = {}
+	for i = 1, R.BackgroundCount() do out[i] = slots[i] end
+	return out
+end
+function R.Background()
+	local mode = R.BackgroundMode()
+	if mode == "color" then return { mode = "color", color = R.BackgroundColor() } end
+	if mode == "palette" then
+		local colors = R.BackgroundPalette()
+		return { mode = "palette", colors = colors, dir = R.BackgroundDir() }
+	end
+	return nil
+end
+
+function R.SetBackgroundMode(mode)
+	if mode ~= "color" and mode ~= "palette" then mode = "none" end
+	RunConsoleCommand("gmfm_render_bg_mode", mode)
+end
+function R.SetBackgroundColor(c)
+	RunConsoleCommand("gmfm_render_bg_color", colorString(c))
+end
+function R.SetBackgroundPaletteColor(index, c)
+	index = math.Clamp(math.floor(tonumber(index) or 1), 1, 4)
+	local slots = R.BackgroundPaletteSlots()
+	slots[index] = Color(math.Clamp(c.r, 0, 255), math.Clamp(c.g, 0, 255), math.Clamp(c.b, 0, 255))
+	local parts = {}
+	for i = 1, 4 do parts[i] = colorString(slots[i]) end
+	RunConsoleCommand("gmfm_render_bg_colors", table.concat(parts, "|"))
+end
+function R.SetBackgroundCount(n)
+	RunConsoleCommand("gmfm_render_bg_count", tostring(math.Clamp(math.floor(tonumber(n) or 2), 2, 4)))
+end
+function R.SetBackgroundDir(d)
+	if d ~= "h" and d ~= "d" then d = "v" end
+	RunConsoleCommand("gmfm_render_bg_dir", d)
+end
+
 function R.AlphaOptions()
 	return {
 		cutoff = math.Clamp(cvAlphaCutoff:GetInt(), 0, 90) / 100,
 		soft = math.Clamp(cvAlphaSoft:GetInt(), 0, 100) / 100,
 		spill = cvAlphaSpill:GetBool(),
+		background = R.Background(),
 	}
 end
 

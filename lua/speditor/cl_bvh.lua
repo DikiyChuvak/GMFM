@@ -780,6 +780,8 @@ function UI.OpenBVH()
 	f:Center()
 	f:SetPos(math.max(8, f:GetX() + 80), math.max(8, f:GetY() + 60))
 	f:MakePopup()
+	-- a normal window: resized by its edges / the grip, not by a double-click
+	f:SetSizable(true)
 	if f.GetTitleLabel and IsValid(f:GetTitleLabel()) then f:GetTitleLabel():SetFont("SPeditor.Bold") end
 	local experimental = vgui.Create("DLabel", f)
 	experimental:Dock(TOP)
@@ -860,6 +862,8 @@ function UI.OpenBVHMap(path, ent, start)
 	f:SetSize(760, 580)
 	f:Center()
 	f:MakePopup()
+	-- a normal window: resized by its edges / the grip, not by a double-click
+	f:SetSizable(true)
 	if f.GetTitleLabel and IsValid(f:GetTitleLabel()) then f:GetTitleLabel():SetFont("SPeditor.Bold") end
 
 	local hint = vgui.Create("DLabel", f)
