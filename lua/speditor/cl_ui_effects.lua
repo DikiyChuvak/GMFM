@@ -72,7 +72,9 @@ end
 function UI.BuildEffects()
 	local win, body = SPeditor.Dock.Create({
 			key = "effects", id = "effects", title = L("win_effects"),
-			w = 840, h = math.min(ScrH() - 120, 520), x = 60, y = 110, dockable = true, floating = true,
+			-- a picker, like About and the guide: it stays a floating window and must not
+			-- offer docking zones when it is dragged over the editor
+			w = 840, h = math.min(ScrH() - 120, 520), x = 60, y = 110, dockable = false, floating = true,
 			onTop = true,
 			icon = "icon16/lightning.png",
 	})

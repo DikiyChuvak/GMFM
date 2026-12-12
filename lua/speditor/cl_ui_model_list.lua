@@ -257,7 +257,9 @@ function UI.BuildBrowser()
 
 	local win, body = SPeditor.Dock.Create({
 			key = "browser", id = "browser", title = L("win_browser"),
-			w = 1000, h = math.min(ScrH() - 120, 560), x = 20, y = 90, dockable = true, floating = true,
+			-- a picker, like About and the guide: it stays a floating window and must not
+			-- offer docking zones when it is dragged over the editor
+			w = 1000, h = math.min(ScrH() - 120, 560), x = 20, y = 90, dockable = false, floating = true,
 			-- the browser stays above the other editor windows until that is switched off
 			-- in its properties (right click on the tab strip → "Window properties")
 			onTop = true,
