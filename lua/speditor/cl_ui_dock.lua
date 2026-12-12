@@ -1240,7 +1240,9 @@ local function place(win, d)
 	local y = math.Clamp(math.Round((tonumber(d.y) or 0) * sh), TOP_Y, math.max(sh - BOTTOM_H - h, TOP_Y))
 	win:SetPos(x, y)
 	win:SetSize(w, h)
-	win.floating, win.undock, win.maximized = d.floating and true or false, nil, nil
+	-- a window that cannot be docked always floats: a layout saved while it was still
+	-- dockable must not put it back into the docked grid
+	win.floating, win.undock, win.maximized = (d.floating or not win.dockable) and true or false, nil, nil
 	if d.visible ~= nil then
 		win:SetVisible(d.visible and true or false)
 		if d.visible then
