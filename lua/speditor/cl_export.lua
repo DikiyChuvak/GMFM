@@ -55,6 +55,7 @@ local STALE_JOB = 20    -- s: the longest a job may wait (effects 12 s, engine f
 -- returns true. It makes its own per-frame calls with single = true.
 function SPeditor.Export.Render(opts)
 	opts = opts or {}
+	if SPeditor.UI and SPeditor.UI.ForceNotifyPlace then SPeditor.UI.ForceNotifyPlace("br", 10) end
 	if not opts.single and hook.Run("SPeditor_RenderRequest", opts) == true then return true end
 	-- a job that has not been taken for long (its PostRender hook did not run: another addon's
 	-- PostRender hook returned a value and cut the event short) is dropped instead of keeping
@@ -376,19 +377,34 @@ end)
 local STEAM_SHOOT, STEAM_HOLD = 3, 10      -- the frame the engine is asked to shoot, the frames shown
 
 function SPeditor.Export.ToSteam(path)
-	local mat = Material("../data/" .. path, "smooth")
-	if not mat or mat:IsError() then
-		SPeditor.Notify(L("render_steam_failed"), 1)
-		return false
-	end
-	-- a transparent PNG (the AlphaShot result) is shown over the black screen by its alpha
-	mat:SetInt("$translucent", 1)
-	mat:SetInt("$vertexalpha", 1)
-	mat:SetInt("$alphatest", 0)
-	local tex = mat:GetTexture("$basetexture")
-	local iw, ih = tex and tex:Width() or ScrW(), tex and tex:Height() or ScrH()
-	local n = 0
+	local start = RealTime()
+	local mat, tex, iw, ih, n = nil, nil, 0, 0, 0
 	SPeditor.Hook("PostRenderVGUI", "SPeditor.SteamShot", function()
+		-- A fresh large PNG is not ready the moment it is written: wait a little for the file
+		-- and for the texture, then draw only after the texture has real pixels. A screenshot
+		-- taken too early showed a half-loaded texture (tiled / noisy).
+		if not mat then
+			if RealTime() - start < 0.15 then return end
+			mat = Material("../data/" .. path, "smooth")
+			if not mat or mat:IsError() then
+				hook.Remove("PostRenderVGUI", "SPeditor.SteamShot")
+				SPeditor.Notify(L("render_steam_failed"), 1)
+				return
+			end
+			mat:SetInt("$translucent", 1)
+			mat:SetInt("$vertexalpha", 1)
+			mat:SetInt("$alphatest", 0)
+			tex = mat:GetTexture("$basetexture")
+			if tex then tex:Download() end
+		end
+		if not tex or tex:IsError() or tex:Width() <= 0 then
+			if RealTime() - start > 5 then
+				hook.Remove("PostRenderVGUI", "SPeditor.SteamShot")
+				SPeditor.Notify(L("render_steam_failed"), 1)
+			end
+			return
+		end
+		iw, ih = tex:Width(), tex:Height()
 		n = n + 1
 		local sw, sh = ScrW(), ScrH()
 		local k = math.min(sw / iw, sh / ih)
@@ -415,7 +431,8 @@ end
 function SPeditor.Export.Busy()
 	local comp = SPeditor.Component and SPeditor.Component("saeditor")
 	return SPeditor.Export.pending ~= nil or (comp and comp.SA and comp.SA.rendering ~= nil)
-		or (SPeditor.Poster and SPeditor.Poster.Busy and SPeditor.Poster.Busy()) or false
+		or (SPeditor.Poster and SPeditor.Poster.Busy and SPeditor.Poster.Busy())
+		or (SPeditor.AlphaShot and SPeditor.AlphaShot.Busy and SPeditor.AlphaShot.Busy()) or false
 end
 
 SPeditor.Hook("OnPauseMenuShow", "SPeditor.RenderGuard", function()

@@ -416,6 +416,10 @@ local function wrap(text, w)
 end
 
 local function place()
+	-- while a picture or a video is rendered the cards are forced to the bottom-right corner,
+	-- whatever place the interface settings choose
+	if SPeditor.Export and SPeditor.Export.Busy and SPeditor.Export.Busy() then return "br" end
+	if RealTime() < (UI.NotifyForceUntil or 0) then return UI.NotifyForcedPlace or "br" end
 	local p = cvPos:GetString()
 	if not ({ br = 1, bl = 1, tr = 1, tl = 1, bc = 1, tc = 1 })[p] then p = "br" end
 	return p
@@ -456,6 +460,15 @@ local function layout()
 			table.remove(toasts, i)
 		end
 	end
+end
+
+-- Keep the next cards in one place for a while. The render code calls this before a shot:
+-- the messages of a render must not cover the picture and belong in the bottom-right corner.
+function UI.ForceNotifyPlace(pos, seconds)
+	if pos ~= "br" and pos ~= "bl" and pos ~= "tr" and pos ~= "tl" then pos = "br" end
+	UI.NotifyForcedPlace = pos
+	UI.NotifyForceUntil = math.max(UI.NotifyForceUntil or 0, RealTime() + (tonumber(seconds) or 5))
+	layout()
 end
 
 function UI.ClearToasts()
@@ -808,6 +821,21 @@ SPeditor.Hook("SPeditor_StateChanged", "SPeditor.Toasts", function(on)
 	if not on then UI.ClearToasts() end
 end)
 SPeditor.Hook("OnScreenSizeChanged", "SPeditor.Toasts", layout)
+
+-- Renders keep their messages in the bottom-right corner: a card in the middle of the frame
+-- or over the picture would hide what is being made. The short tail covers the final
+-- "render saved" message, which arrives just after the job is gone.
+local wasForced = false
+SPeditor.Hook("Think", "SPeditor.NotifyRenderPlace", function()
+	if SPeditor.Export and SPeditor.Export.Busy and SPeditor.Export.Busy() then
+		UI.NotifyForceUntil = math.max(UI.NotifyForceUntil or 0, RealTime() + 5)
+	end
+	local forced = RealTime() < (UI.NotifyForceUntil or 0)
+	if forced ~= wasForced then
+		wasForced = forced
+		layout()
+	end
+end)
 
 -- A sample of every kind (Interface settings → Notifications → Show a test)
 function UI.NotifyDemo()

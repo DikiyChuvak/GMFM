@@ -181,40 +181,114 @@ UI.ScanSourceModels = function(pathId, prefix, done) scanSource(pathId, done, pr
 UI.AddonsWithModels = function(filter) return addonsWithModels(filter) end
 
 ---------------------------------------------------------------------
--- Q menu categories and players
+-- Q menu spawnlist categories (the same tree and icons as the Q menu)
 ---------------------------------------------------------------------
-local cachedCats
-local function collectCategories()
-	if cachedCats then return cachedCats end
-	local out, seen = {}, {}
-	local function add(model, cat)
-		if type(model) ~= "string" then return end
-		model = string.lower(string.Replace(model, "\\", "/"))
-		if string.sub(model, -4) ~= ".mdl" or seen[cat .. model] then return end
-		seen[cat .. model] = true
-		out[cat] = out[cat] or {}
-		out[cat][#out[cat] + 1] = model
-	end
-	local function scan(source)
+local cachedSpawnlists
+
+local function sortedKeys(t)
+	local keys = {}
+	for k in pairs(t or {}) do keys[#keys + 1] = k end
+	table.sort(keys)
+	return keys
+end
+
+-- The Q menu hides a spawnlist whose game is not mounted (spawnmenu's needsapp). The
+-- children of such a list are hidden with it.
+local function available(node)
+	if not node then return false end
+	return not (node.needsapp and node.needsapp ~= "" and not IsMounted(node.needsapp))
+end
+
+-- The categories of the Q menu as a tree: id/parentid give the nesting (Half-Life 2 →
+-- Characters, Props, Combine…), icon is the spawnlist icon from the Q menu. Custom
+-- spawnlists (spawnmenu.GetCustomPropTable) are added after the stock ones.
+local function collectSpawnlists()
+	if cachedSpawnlists then return cachedSpawnlists end
+	local roots, byKey = {}, {}
+	local function addTable(source, prefix)
 		if type(source) ~= "table" then return end
-		for _, group in pairs(source) do
-			if type(group) == "table" and type(group.contents) == "table" then
-				for _, item in pairs(group.contents) do
-					if type(item) == "table" and item.type == "model" then add(item.model, group.name or "Other") end
+		local entries, byId = {}, {}
+		for _, filename in ipairs(sortedKeys(source)) do
+			local group = source[filename]
+			if type(group) == "table" then
+				local entry = {
+					key = prefix .. tostring(filename),
+					name = group.name or "Other",
+					icon = (isstring(group.icon) and group.icon ~= "") and group.icon or "icon16/folder.png",
+					id = group.id,
+					parentid = group.parentid or 0,
+					needsapp = group.needsapp,
+					models = {},
+					children = {},
+				}
+				local seen = {}
+				for _, item in ipairs(group.contents or {}) do
+					if type(item) == "table" and item.type == "model" and isstring(item.model) then
+						local model = string.lower(string.Replace(item.model, "\\", "/"))
+						if string.sub(model, -4) == ".mdl" and not seen[model] then
+							seen[model] = true
+							entry.models[#entry.models + 1] = model
+						end
+					end
 				end
+				entries[#entries + 1] = entry
+				byId[tostring(group.id)] = entry
+				byKey[entry.key] = entry
+			end
+		end
+		for _, entry in ipairs(entries) do
+			local parent = byId[tostring(entry.parentid)]
+			if parent and parent ~= entry then
+				entry.parent = parent
+				parent.children[#parent.children + 1] = entry
+			else
+				roots[#roots + 1] = entry
 			end
 		end
 	end
-	if spawnmenu.GetPropTable then scan(spawnmenu.GetPropTable()) end
-	if spawnmenu.GetCustomPropTable then scan(spawnmenu.GetCustomPropTable()) end
-	-- AllValidModels: [name] = path, so take the VALUES
+	if spawnmenu.GetPropTable then addTable(spawnmenu.GetPropTable(), "spawn:") end
+	if spawnmenu.GetCustomPropTable then addTable(spawnmenu.GetCustomPropTable(), "custom:") end
+
+	-- Player models are not a spawnlist in the Q menu, but they are part of the model browser
+	local ragdolls, players = {}, {}
 	for _, m in pairs(player_manager.AllValidModels() or {}) do
-		if type(m) == "string" then
-			add(m, util.IsValidRagdoll(m) and "Ragdolls" or "Player Models")
+		if isstring(m) then
+			if util.IsValidRagdoll(m) then ragdolls[#ragdolls + 1] = m else players[#players + 1] = m end
 		end
 	end
-	cachedCats = out
-	return out
+	if #ragdolls > 0 then
+		local e = { key = "player:ragdolls", name = "Ragdolls", icon = "icon16/user.png", models = ragdolls, children = {} }
+		roots[#roots + 1] = e
+		byKey[e.key] = e
+	end
+	if #players > 0 then
+		local e = { key = "player:playermodels", name = "Player Models", icon = "icon16/user.png", models = players, children = {} }
+		roots[#roots + 1] = e
+		byKey[e.key] = e
+	end
+
+	-- own models + the models of all visible children, without duplicates
+	local function allModels(node)
+		local out, seen = {}, {}
+		local function add(n)
+			if not available(n) then return end
+			for _, m in ipairs(n.models) do
+				if not seen[m] then seen[m] = true; out[#out + 1] = m end
+			end
+			for _, c in ipairs(n.children) do add(c) end
+		end
+		add(node)
+		return out
+	end
+	for _, root in ipairs(roots) do
+		local function fill(n)
+			n.all = allModels(n)
+			for _, c in ipairs(n.children) do fill(c) end
+		end
+		fill(root)
+	end
+	cachedSpawnlists = { roots = roots, byKey = byKey }
+	return cachedSpawnlists
 end
 
 UI.ModelIcons = {
@@ -459,7 +533,7 @@ function UI.BuildBrowser()
 		local q = string.lower(string.Trim(search:GetValue() or ""))
 		local base
 		if current.kind == "cat" then
-			base = (collectCategories()[current.name]) or {}
+			base = current.list or {}
 		elseif current.kind == "folder" or current.kind == "source" then
 			base = current.list or {}
 		else
@@ -501,10 +575,30 @@ function UI.BuildBrowser()
 		refresh()
 	end
 
-	-- other windows open the browser on a category: UI.BrowserShow("cat", "Ragdolls") (cl_ui_ase.lua)
+	-- other windows open the browser on a category: UI.BrowserShow("cat", "Ragdolls") (cl_ui_ase.lua).
+	-- A spawnlist is selected by its unique key; a display name is accepted too for old callers.
 	UI.BrowserSelect = function(kind, name)
 		if not IsValid(icons) then return end
-		if kind == "cat" and not collectCategories()[name] then kind = "all" end
+		if kind == "cat" then
+			local data = collectSpawnlists()
+			local e = data.byKey[name]
+			if not e then
+				local lower = string.lower(tostring(name or ""))
+				local function find(n)
+					if string.lower(n.name) == lower or string.lower(SPeditor.LN("browser_cat_", n.name)) == lower then return n end
+					for _, c in ipairs(n.children) do
+						local f = find(c)
+						if f then return f end
+					end
+				end
+				for _, r in ipairs(data.roots) do
+					e = find(r)
+					if e then break end
+				end
+			end
+			if e then select("cat", e.key, e.all) else select("all") end
+			return
+		end
 		select(kind, name)
 	end
 
@@ -566,10 +660,18 @@ function UI.BuildBrowser()
 	end
 	if #games > 0 then
 		table.sort(games, function(x, y) return string.lower(x.title) < string.lower(y.title) end)
+		-- the Games category keeps the joystick; each mounted game gets its own icon from
+		-- games/16 (the same pictures the Q menu uses), e.g. Team Fortress 2 -> games/16/tf.png
+		local function gameIcon(g)
+			local name = (isstring(g.icon) and g.icon ~= "") and g.icon or g.folder
+			local icon = "games/16/" .. tostring(name) .. ".png"
+			if file.Exists("materials/" .. icon, "GAME") then return icon end
+			return "icon16/controller.png"
+		end
 		local gamesNode = tree:AddNode(L("browser_games"), "icon16/joystick.png")
 		UI.NodeColor(gamesNode, COL.ORANGE)
 		for _, g in ipairs(games) do
-			local n = gamesNode:AddNode(g.title, "icon16/controller.png")
+			local n = gamesNode:AddNode(g.title, gameIcon(g))
 			UI.NodeColor(n, COL.TEXT)
 			n.DoClick = function() openSource(g.folder, g.title) end
 		end
@@ -592,18 +694,20 @@ function UI.BuildBrowser()
 		end
 	end
 
-	local cats = collectCategories()
-	local names = {}
-	for c in pairs(cats) do names[#names + 1] = c end
-	table.sort(names)
 	local listsNode = tree:AddNode(L("browser_spawnlists"), "icon16/folder_brick.png")
 	UI.NodeColor(listsNode, COL.ORANGE)
 	listsNode:SetExpanded(true)
-	for _, c in ipairs(names) do
-		local n = listsNode:AddNode(string.format("%s (%d)", SPeditor.LN("browser_cat_", c), #cats[c]), "icon16/folder.png")
+	local function addCategoryNode(parentNode, e, expanded)
+		if not available(e) then return end
+		local all = e.all or {}
+		if #all == 0 then return end
+		local n = parentNode:AddNode(string.format("%s (%d)", SPeditor.LN("browser_cat_", e.name), #all), e.icon)
 		UI.NodeColor(n, COL.TEXT)
-		n.DoClick = function() select("cat", c) end
+		n.DoClick = function() select("cat", e.key, all) end
+		n:SetExpanded(expanded and true or false)
+		for _, child in ipairs(e.children) do addCategoryNode(n, child, false) end
 	end
+	for _, root in ipairs(collectSpawnlists().roots) do addCategoryNode(listsNode, root, true) end
 
 	-- models/ folders are loaded when first expanded
 	local diskNode = tree:AddNode("models/", "icon16/drive.png")

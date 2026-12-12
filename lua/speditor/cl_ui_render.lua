@@ -859,15 +859,19 @@ function UI.OpenRenderDialog(cam)
 	go:SetIcon("icon16/picture_save.png")
 	UI.StyleButton(go, nil, 3, COL.TAB_ON)
 	go.DoClick = function()
+		-- render messages always go to the bottom-right corner, away from the picture
+		if UI.ForceNotifyPlace then UI.ForceNotifyPlace("br", 10) end
 		local name = IsValid(nameBox) and nameBox:GetValue() or ""
 		if inAnim() then
 			if not ctx.animated() then SPeditor.Notify("#render_no_anim", 1) return end
 			SPeditor.Export.Render({ camera = ctx.getAnimCamera and ctx.getAnimCamera() or camera, name = name })
 		elseif SPeditor.Render.Transparent() and SPeditor.AlphaShot then
-			-- the Steam format takes the transparent result to the Steam library too: the local
-			-- PNG keeps its alpha, the screenshot is shown over black
-			local steam = GetConVar("gmfm_render_format"):GetString() == "steam"
-			SPeditor.AlphaShot.Render({ camera = camera, name = name, steam = steam })
+			-- the cut-out is saved as PNG, JPEG or a Steam screenshot; the chosen background
+			-- (a colour or a palette) is put under it by AlphaShot
+			local fmt = GetConVar("gmfm_render_format"):GetString()
+			if fmt ~= "png" and fmt ~= "jpeg" and fmt ~= "steam" then fmt = "png" end
+			SPeditor.AlphaShot.Render({ camera = camera, name = name, format = fmt,
+				quality = GetConVar("gmfm_render_quality"):GetInt() })
 		else
 			local P = SPeditor.Poster
 			local steam = GetConVar("gmfm_render_format"):GetString() == "steam"
@@ -1372,8 +1376,10 @@ function UI.OpenRenderDialog(cam)
 	-- the map black and white): it is not a progressive render, and the passes are off. The
 	-- edges and the preview are its own settings; a video always stays opaque.
 	local alphaRows = {}
+	local updateBgRows
 	local function updateAlphaRows(on)
 		for _, p in ipairs(alphaRows) do p:SetVisible(on) end
+		if updateBgRows then updateBgRows() end
 		if stillBottom.InvalidateLayout then stillBottom:InvalidateLayout(true) end
 	end
 	local function alphaRefresh()
@@ -1435,6 +1441,150 @@ function UI.OpenRenderDialog(cam)
 	alphaShow:DockMargin(20, 2, 8, 0)
 	alphaShow:SetTooltip(L("render_alpha_preview_tip"))
 	alphaRows[#alphaRows + 1] = alphaShow
+
+	-- Background of the AlphaShot cut-out: transparent, one colour, or a palette of 2..4
+	-- colours blended along the chosen direction. The preview and the saved file use it.
+	local bgNote = vgui.Create("DLabel", stillBottom)
+	bgNote:Dock(TOP)
+	bgNote:DockMargin(20, 2, 8, 2)
+	bgNote:SetFont("SPeditor.Small")
+	bgNote:SetTextColor(COL.DIM)
+	bgNote:SetWrap(true)
+	bgNote:SetAutoStretchVertical(true)
+	bgNote:SetText(L("render_bg_note"))
+
+	local bgModeRow = row(stillBottom, L("render_bg"))
+	local bgMode = vgui.Create("DComboBox", bgModeRow)
+	bgMode:Dock(FILL)
+	styleCombo(bgMode)
+	bgMode:SetSortItems(false)
+	for _, m in ipairs({ { "none", L("render_bg_none") }, { "color", L("render_bg_color") }, { "palette", L("render_bg_palette") } }) do
+		bgMode:AddChoice(m[2], m[1], R.BackgroundMode() == m[1])
+	end
+
+	local bgColorRow = row(stillBottom, L("render_bg_color"))
+	local bgColorBtn = vgui.Create("DButton", bgColorRow)
+	bgColorBtn:Dock(FILL)
+	bgColorBtn:SetText("")
+	bgColorBtn.Paint = function(s, w, h)
+		local c = R.BackgroundColor()
+		surface.SetDrawColor(c.r, c.g, c.b, 255)
+		surface.DrawRect(0, 0, w, h)
+		surface.SetDrawColor(s:IsHovered() and COL.ORANGE or COL.BORDER)
+		surface.DrawOutlinedRect(0, 0, w, h, 1)
+	end
+	bgColorBtn.DoClick = function()
+		UI.OpenColorPopup(L("render_bg_color"), R.BackgroundColor(), function(c)
+			R.SetBackgroundColor(c)
+			alphaRefreshSoon()
+		end)
+	end
+
+	local bgCountRow = row(stillBottom, L("render_bg_count"))
+	local bgCount = vgui.Create("DComboBox", bgCountRow)
+	bgCount:Dock(FILL)
+	styleCombo(bgCount)
+	bgCount:SetSortItems(false)
+	for _, n in ipairs({ 2, 3, 4 }) do bgCount:AddChoice(tostring(n), n, R.BackgroundCount() == n) end
+
+	local bgDirRow = row(stillBottom, L("render_bg_dir"))
+	local bgDir = vgui.Create("DComboBox", bgDirRow)
+	bgDir:Dock(FILL)
+	styleCombo(bgDir)
+	bgDir:SetSortItems(false)
+	for _, d in ipairs({ { "v", L("render_bg_v") }, { "h", L("render_bg_h") }, { "d", L("render_bg_d") } }) do
+		bgDir:AddChoice(d[2], d[1], R.BackgroundDir() == d[1])
+	end
+
+	local bgPaletteRow = vgui.Create("DPanel", stillBottom)
+	bgPaletteRow:Dock(TOP)
+	bgPaletteRow:DockMargin(6, 4, 6, 0)
+	bgPaletteRow:SetTall(UI.S(24))
+	bgPaletteRow.Paint = function() end
+	local bgPaletteLabel = vgui.Create("DLabel", bgPaletteRow)
+	bgPaletteLabel:Dock(LEFT)
+	bgPaletteLabel:SetWide(UI.S(150))
+	bgPaletteLabel:SetTextColor(COL.TEXT)
+	bgPaletteLabel:SetText(L("render_bg_palette"))
+	local bgSwatchHost = vgui.Create("DPanel", bgPaletteRow)
+	bgSwatchHost:Dock(FILL)
+	bgSwatchHost.Paint = function() end
+	local bgSwatches = {}
+	local function updateBgSwatches(mode, count)
+		local slots = R.BackgroundPaletteSlots()
+		local n = count or R.BackgroundCount()
+		mode = mode or R.BackgroundMode()
+		for i = 1, 4 do
+			local b = bgSwatches[i]
+			if b then
+				b.SPColor = slots[i]
+				b:SetVisible(mode == "palette" and i <= n and alpha:GetChecked())
+			end
+		end
+		if bgSwatchHost.InvalidateLayout then bgSwatchHost:InvalidateLayout(true) end
+	end
+	for i = 1, 4 do
+		local b = vgui.Create("DButton", bgSwatchHost)
+		b:Dock(LEFT)
+		b:DockMargin(0, 0, 4, 0)
+		b:SetWide(UI.S(42))
+		b:SetText("")
+		b.Paint = function(s, w, h)
+			local c = s.SPColor or color_white
+			surface.SetDrawColor(c.r, c.g, c.b, 255)
+			surface.DrawRect(0, 0, w, h)
+			surface.SetDrawColor(s:IsHovered() and COL.ORANGE or COL.BORDER)
+			surface.DrawOutlinedRect(0, 0, w, h, 1)
+		end
+		b.DoClick = function()
+			UI.OpenColorPopup(string.format(L("render_bg_color_n"), i), b.SPColor or color_white, function(c)
+				R.SetBackgroundPaletteColor(i, c)
+				updateBgSwatches()
+				alphaRefreshSoon()
+			end)
+		end
+		bgSwatches[i] = b
+	end
+
+	updateBgRows = function(mode, count)
+		local on = alpha:GetChecked()
+		mode = mode or R.BackgroundMode()
+		count = count or R.BackgroundCount()
+		bgNote:SetVisible(on)
+		bgModeRow:SetVisible(on)
+		bgColorRow:SetVisible(on and mode == "color")
+		bgCountRow:SetVisible(on and mode == "palette")
+		bgDirRow:SetVisible(on and mode == "palette")
+		bgPaletteRow:SetVisible(on and mode == "palette")
+		updateBgSwatches(mode, count)
+		if stillBottom.InvalidateLayout then stillBottom:InvalidateLayout(true) end
+	end
+	bgMode.OnSelect = function(_, _, _, data)
+		R.SetBackgroundMode(data)
+		-- the convar is written next frame: show the rows for the chosen mode at once
+		updateBgRows(data)
+		alphaRefreshSoon()
+	end
+	bgCount.OnSelect = function(_, _, _, data)
+		local n = tonumber(data) or 2
+		R.SetBackgroundCount(n)
+		updateBgRows(nil, n)
+		alphaRefreshSoon()
+	end
+	bgDir.OnSelect = function(_, _, _, data)
+		R.SetBackgroundDir(data)
+		alphaRefreshSoon()
+	end
+	updateBgRows()
+
+	-- the console variables are applied at the end of the frame: refresh the rows/swatches when
+	-- they change too, so the first click on Colour/Palette always shows its settings
+	for _, cv in ipairs({ "gmfm_render_bg_mode", "gmfm_render_bg_count", "gmfm_render_bg_colors" }) do
+		cvars.AddChangeCallback(cv, function()
+			if IsValid(stillBottom) and updateBgRows then updateBgRows() end
+		end, "SPeditor.RenderBg")
+	end
+
 	updateAlphaRows(alpha:GetChecked())
 
 	-- File name

@@ -12,6 +12,9 @@ Windows come in two kinds:
   * FLOATING — lie on top, move and resize freely
     (with edge snapping).
 
+The primary and secondary viewport windows have stayAtBack: a click on them gives them input
+focus, but they do not rise above the tool windows (the BVH window, Render, the pickers).
+
 Dragging (by the tab strip):
   * the window is torn off the layout and follows the cursor, neighbours take its place;
   * over another window a docking zone is highlighted: a window edge — split it
@@ -20,8 +23,9 @@ Dragging (by the tab strip):
   * release outside the zones (or with Ctrl held) — the window stays floating.
 
 Tabs: dragging along the strip changes the order, pulling out of the strip
-tears the tab off into a separate window. A double click on the strip maximizes the window
-over the whole work area and back. A right click on a tab — the menu.
+tears the tab off into a separate window. A double click on the strip only selects the tab
+(it does not maximize the window); the window is resized by its edges. A right click on a
+tab — the menu.
 
 Window properties (right click on the tab strip → "Window properties"):
   * "Always on top" — the window stays above the other editor windows even
@@ -873,8 +877,13 @@ function PANEL:ReorderTab(page, mx)
 end
 
 function PANEL:OnMousePressed(code)
-	self:MoveToFront()
-	if isTiled(self) then raiseFloating() else raiseTop() end
+	-- the viewports stay behind the tool windows even when clicked (stayAtBack); everything
+	-- else comes to the front as usual. A click on a viewport also leaves the order of the
+	-- tool windows alone, so a misclick does not hide the BVH window behind another one.
+	if not self.stayAtBack then
+		self:MoveToFront()
+		if isTiled(self) then raiseFloating() else raiseTop() end
+	end
 	local mx, my = self:CursorPos()
 
 	if code == MOUSE_RIGHT then
@@ -886,17 +895,8 @@ function PANEL:OnMousePressed(code)
 	local inStrip = my <= EDGE + TAB_H
 	local tab = inStrip and self:TabAt(mx, my) or nil
 	if tab then self:SelectPage(tab.id) end
-
-	-- double click on the tab strip: maximize / restore
-	if inStrip and not Dock.locked then
-		local now = SysTime()
-		if now - (self.lastStripClick or 0) < 0.3 then
-			self.lastStripClick = 0
-			self:ToggleMaximize()
-			return
-		end
-		self.lastStripClick = now
-	end
+	-- no double-click maximize: a double click on the strip only selects the tab, and the
+	-- window is resized by its edges like a normal window
 	if Dock.locked then return end
 
 	local edge = (not self.maximized) and self:EdgeAt(mx, my) or nil
@@ -1055,7 +1055,8 @@ function Dock.ShowPage(id)
 	if not p or not IsValid(p.win) then return false end
 	p.win:Reopen()
 	p.win:SelectPage(id)
-	p.win:MoveToFront()
+	-- a viewport stays behind the tool windows even when it is shown from the menu
+	if not p.win.stayAtBack then p.win:MoveToFront() end
 	if isTiled(p.win) then raiseFloating() else raiseTop() end
 	return true
 end

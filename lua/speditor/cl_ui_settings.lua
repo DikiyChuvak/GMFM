@@ -121,6 +121,64 @@ local function combo(parent, text, cv, items, onPick)
 	return c
 end
 
+-- a 2x2 grid of the four screen corners: the place of the notification cards
+local function cornerGrid(parent, text, cv)
+	local wrap = vgui.Create("DPanel", parent)
+	wrap:Dock(TOP)
+	wrap:DockMargin(10, 4, 10, 4)
+	wrap:SetTall(UI.S(78))
+	wrap.Paint = function() end
+	local l = vgui.Create("DLabel", wrap)
+	l:Dock(TOP)
+	l:SetTall(UI.S(18))
+	l:SetFont("SPeditor.Small")
+	l:SetTextColor(COL.TEXT)
+	l:SetText(text)
+	local grid = vgui.Create("DPanel", wrap)
+	grid:Dock(FILL)
+	grid.Paint = function() end
+	local btns = {}
+	local order = { { "tl", "npos_tl" }, { "tr", "npos_tr" }, { "bl", "npos_bl" }, { "br", "npos_br" } }
+	local function update()
+		local cur = GetConVarString(cv)
+		for id, b in pairs(btns) do b.SPOn = (id == cur) end
+	end
+	for _, it in ipairs(order) do
+		local b = vgui.Create("DButton", grid)
+		b:SetText(L(it[2]))
+		b:SetFont("SPeditor.Small")
+		UI.StyleButton(b, nil, 3)
+		local basePaint = b.Paint
+		b.Paint = function(s, w, h)
+			if basePaint then basePaint(s, w, h) end
+			if s.SPOn then
+				surface.SetDrawColor(COL.ORANGE)
+				surface.DrawOutlinedRect(1, 1, w - 2, h - 2, 2)
+			end
+		end
+		b.DoClick = function()
+			RunConsoleCommand(cv, it[1])
+			update()
+		end
+		btns[it[1]] = b
+	end
+	grid.PerformLayout = function(s, w, h)
+		local gap = UI.S(4)
+		local bw, bh = math.floor((w - gap) / 2), math.floor((h - gap) / 2)
+		for i, it in ipairs(order) do
+			local b = btns[it[1]]
+			local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+			b:SetPos(col * (bw + gap), row * (bh + gap))
+			b:SetSize(bw, bh)
+		end
+	end
+	update()
+	cvars.AddChangeCallback(cv, function()
+		if IsValid(grid) then update() end
+	end, "SPeditor.NotifyCorners")
+	return wrap
+end
+
 local function check(parent, text, cv, onPick)
 	local c = UI.Check(parent, text, GetConVar(cv):GetBool(), function(v)
 		RunConsoleCommand(cv, v and "1" or "0")
@@ -452,7 +510,7 @@ local function buildNotify(page)
 	heading(page, L("uis_notify_look"))
 	local styleCombo = combo(page, L("notify_style"), "gmfm_notify_style", function() return list(UI.NotifyStyles, UI.NotifyStyleName) end)
 	combo(page, L("notify_anim"), "gmfm_notify_anim", list(UI.NotifyAnims, L2("nanim_")))
-	combo(page, L("notify_pos"), "gmfm_notify_pos", list(UI.NotifyPlaces, L2("npos_")))
+	cornerGrid(page, L("notify_pos"), "gmfm_notify_pos")
 	slider(page, L("notify_width"), "gmfm_notify_width", 240, 700)
 	slider(page, L("notify_opacity"), "gmfm_notify_opacity", 30, 100)
 	check(page, L("notify_bar"), "gmfm_notify_bar")
