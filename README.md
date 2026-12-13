@@ -15,9 +15,54 @@ credited) — message me on Steam first so I can look at what you have changed. 
 Chinese translation is by [fugui9527121](https://github.com/fugui9527121) — thank you!*
 
 This repository is the **full source code** of GM:FM — the addon, its gamemode, shaders and
-tools. Release **r1.2.1** is the current version; **r1.2** is the previous one, and both are
+tools. Release **r1.2.2** is the current version; **r1.2.1** is the previous one, and both are
 described below. How to use the editor is explained inside the game: **Help → How to use**
 (illustrated guides with live demonstrations).
+
+## Changes and fixes (r1.2.2)
+
+Release r1.2.2 collects the fixes and features made after r1.2.1.
+
+**BVH and the ragdoll**
+
+- BVH import is more stable: a character switched between a ragdoll and a model posed by bones
+  stays on the floor, the new ragdoll receives the pose even before its bone names arrive on the
+  client, and an imported BVH keeps the feet at the height the model was placed at. BVH import
+  remains experimental.
+- Physics off / on no longer lifts the character by the height of the pelvis and keeps the
+  whole-model scale.
+
+**Render**
+
+- The AlphaShot cut-out can be filled with one colour or a palette of two to four colours,
+  blended vertically, horizontally or diagonally; the preview shows the result.
+- A picture can be saved as PNG, JPEG or a Steam screenshot. The Steam screenshot waits for the
+  freshly written picture to load, so it is no longer tiled or noisy.
+- A Defaults button in the Render window resets every picture and animation render setting; the
+  camera, its effects and the scene are not changed.
+- The background controls appear on the first choice of Colour or Palette, and palette swatches
+  update when their values change.
+
+**Interface**
+
+- Notifications during a render are forced to the bottom-right corner; Interface settings →
+  Notifications has a 2×2 grid for choosing any of the four corners.
+- The model and effect pickers stay floating; viewports no longer rise above tool windows,
+  double-click does not maximize dock windows, and the BVH windows resize like normal windows.
+
+**Model browser**
+
+- Spawn lists follow the Q menu hierarchy and icons: Half-Life 2, Team Fortress 2,
+  Counter-Strike: Source, Builder, Garry's Mod, Comic Props and Construction Props with their
+  subfolders. Mounted games use their real game icons, while the Games category keeps the
+  joystick.
+
+**Effects and faces**
+
+- Effect properties have a direct Play in the animation link and note that .pcf particle systems
+  cannot be resized in GMod.
+- The face controls note the engine's 96 flex-controller limit; SFM's 128 flex controllers are
+  not available in GMod.
 
 ## Changes and fixes (r1.2.1)
 

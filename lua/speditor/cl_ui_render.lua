@@ -63,6 +63,31 @@ local SETTINGS = {
 	"gmfm_ssao", "gmfm_ssao_radius", "gmfm_ssao_strength", "gmfm_ssao_mode", "gmfm_ssao_passes", "gmfm_ssao_bias",
 }
 
+-- Everything the Render window writes into console variables. "Defaults" resets only these;
+-- the camera, its effects and the scene are not touched. The value comes from the convar's
+-- own default, so a changed default in the code is always followed.
+local RENDER_RESET = {
+	"gmfm_aspect", "gmfm_render_side", "gmfm_render_custom", "gmfm_render_w", "gmfm_render_h",
+	"gmfm_render_fullbright", "gmfm_render_ss", "gmfm_render_engine",
+	"gmfm_dof", "gmfm_dof_aperture", "gmfm_dof_samples",
+	"gmfm_render_aa", "gmfm_render_aa_samples", "gmfm_softlight_samples",
+	"gmfm_ssao", "gmfm_ssao_mode", "gmfm_ssao_radius", "gmfm_ssao_strength", "gmfm_ssao_bias", "gmfm_ssao_passes",
+	"gmfm_render_format", "gmfm_render_quality", "gmfm_render_progressive",
+	"gmfm_poster_samples", "gmfm_poster_autosave", "gmfm_render_elements",
+	"gmfm_render_mblur", "gmfm_render_shutter", "gmfm_render_fps",
+	"gmfm_render_alpha", "gmfm_render_alpha_cutoff", "gmfm_render_alpha_soft", "gmfm_render_alpha_spill", "gmfm_render_alpha_preview",
+	"gmfm_render_bg_mode", "gmfm_render_bg_color", "gmfm_render_bg_colors", "gmfm_render_bg_count", "gmfm_render_bg_dir",
+	"gmfm_render_mode", "gmfm_render_settle", "gmfm_render_samples", "gmfm_render_video", "gmfm_video_quality",
+	"gmfm_render_slowfx", "gmfm_render_dof", "gmfm_render_hideui", "gmfm_render_safe", "gmfm_render_preview",
+}
+
+function UI.ResetRenderSettings()
+	for _, name in ipairs(RENDER_RESET) do
+		local cv = GetConVar(name)
+		if cv then RunConsoleCommand(name, cv:GetDefault()) end
+	end
+end
+
 local function settingsKey(camera)
 	local parts = { tostring(camera) }
 	for i, name in ipairs(SETTINGS) do parts[i + 1] = GetConVar(name):GetString() end
@@ -929,6 +954,31 @@ function UI.OpenRenderDialog(cam)
 	close:SetText(L("cancel"))
 	UI.StyleButton(close, nil, 3)
 	close.DoClick = function() win:Close() end
+
+	-- Reset every picture and animation render setting in this window. The camera (and its
+	-- effects), the tab and the scene stay as they are; the window is rebuilt to show the
+	-- defaults in every control, including the hidden rows of the background palette.
+	local defaults = vgui.Create("DButton", btns)
+	defaults:Dock(RIGHT)
+	defaults:DockMargin(4, 5, 4, 5)
+	defaults:SetWide(UI.S(165))
+	defaults:SetText("  " .. L("render_defaults"))
+	defaults:SetIcon("icon16/arrow_undo.png")
+	UI.StyleButton(defaults, nil, 3)
+	defaults:SetTooltip(L("render_defaults_tip"))
+	defaults.DoClick = function()
+		if SPeditor.Export and SPeditor.Export.Busy and SPeditor.Export.Busy() then
+			SPeditor.Notify("#render_busy", 1)
+			return
+		end
+		local cam = win.SPState and win.SPState() or nil
+		UI.ResetRenderSettings()
+		SPeditor.Notify(L("render_defaults_done"), 2)
+		win:Remove()
+		timer.Simple(0.15, function()
+			if SPeditor.Client and SPeditor.Client.active then UI.OpenRenderDialog(cam) end
+		end)
+	end
 
 	-- on the left — the settings column (scrollable: with camera effects there are more of them
 	-- than the window height), the rest of the window — the preview
