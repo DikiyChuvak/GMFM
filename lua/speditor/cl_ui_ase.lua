@@ -1146,6 +1146,10 @@ function UI.BuildASE(body)
 		if live then field("scale", L("eff_scale"), 0.05, 10, 2) end
 		field("length", L("eff_length"), 0, 2000, 0)
 		UI.LinkRow(controls, L("eff_play"), COL.TEXT, nil, function() SPeditor.Effects.Preview(ent) end)
+		UI.LinkRow(controls, L("eff_play_anim"), COL.TEXT, nil, function()
+			local SA = SPeditor.Component("saeditor").SA
+			if SA and SA.PlayEffect then SA.PlayEffect(ent) end
+		end)
 
 		-- what the moment means for this kind of effect
 		local note = vgui.Create("DLabel", controls)
@@ -1156,6 +1160,17 @@ function UI.BuildASE(body)
 		note:SetWrap(true)
 		note:SetAutoStretchVertical(true)
 		note:SetText(L(live and "eff_note_live" or "eff_note_pcf"))
+
+		if not live then
+			local scaleNote = vgui.Create("DLabel", controls)
+			scaleNote:Dock(TOP)
+			scaleNote:DockMargin(6, 2, 6, 0)
+			scaleNote:SetFont("SPeditor.Small")
+			scaleNote:SetTextColor(COL.ORANGE)
+			scaleNote:SetWrap(true)
+			scaleNote:SetAutoStretchVertical(true)
+			scaleNote:SetText(L("eff_note_pcf_scale"))
+		end
 	end
 
 	function rebuildControls()
@@ -1198,6 +1213,16 @@ function UI.BuildASE(body)
 		end
 		if scope == "all" or scope == "face" or faceGroup then
 			local groups = flexGroupsOf(ent)
+			if (ent:GetFlexNum() or 0) > 96 then
+				local note = vgui.Create("DLabel", controls)
+				note:Dock(TOP)
+				note:DockMargin(6, 4, 6, 2)
+				note:SetFont("SPeditor.Small")
+				note:SetTextColor(COL.ORANGE)
+				note:SetWrap(true)
+				note:SetAutoStretchVertical(true)
+				note:SetText(L("face_flex_limit"))
+			end
 			for _, g in ipairs(FACE_ORDER) do
 				if groups[g] and (not faceGroup or faceGroup == g) then
 					if not faceGroup then ctrlHeader(L("face") .. " / " .. SPeditor.LN("grp_", g)) end
