@@ -1,15 +1,28 @@
 --[[
-GM:FM — BVH motion import (r1.0, Phase 2).
+Derived from GM:FM cl_bvh.lua (Copyright (c) 2026 DikiyChuvak; MIT License).
+RGB MoCap importer/refactor changes: user customization, 2026-12-13.
 
-A BVH file (data/speditor/mocap/*.bvh) is read locally, its joint hierarchy and the
-motion channels are converted into an SMH save in data/smh/, and then the existing
-SMH import writes the keys onto the selected object. GMod Lua has no FBX/BVH API, but
-the editor's SMH bridge already knows how to put flexes, bones and places into keys.
+GM:FM — RGB MoCap BVH importer (V42 upper-arm + forearm bind calibration build).
 
-Only the rotation and offset channels of the joints are used; a model's bones are
-matched by name (with the ValveBiped and Mixamo prefixes removed) and by the part the
-name means (thigh/leg, forearm/elbow), or by a map kept for a foreign skeleton
-(the Bones… window, data/speditor/bvhmaps/).
+Supported RGB MoCap exports (SMPL 52-joint BVH):
+  * Generic / Blender (recommended): original source joint names and per-joint
+    CHANNELS order are retained.
+  * 3ds Max Biped: Character Studio names are mapped explicitly; declared ZXY
+    rotation channels are consumed in exactly that order.
+
+Implementation notes:
+  * Strict parser: malformed hierarchy, OFFSET, CHANNELS, frame count, or motion
+    values cause a clear import rejection instead of silent zero substitutions.
+  * Profile detection uses complete, side-specific arm chains plus torso structure.
+  * Known profile names map to explicit ValveBiped roles; stale saved maps cannot
+    override those semantics.
+  * Left and right arm segments use the same geometric retargeting algorithm.
+  * The hand is not aligned to an arbitrary finger; arm child relationships are
+    explicit and deterministic.
+  * No first-frame arm-roll calibration, fixed abduction blend, roll damping,
+    wrist position offsets, hand-pair IK, or per-side angle adjustments are used.
+
+This is a replacement for lua/speditor/cl_bvh.lua, not a separate addon.
 ]]
 SPeditor = SPeditor or {}
 SPeditor.UI = SPeditor.UI or {}
@@ -19,77 +32,226 @@ local L = SPeditor.L
 local function trim(s) return string.match(s or "", "^%s*(.-)%s*$") end
 
 local function parseBVH(text)
-	if not isstring(text) then return nil, "no text" end
-	local lines, inMotion = {}, false
+	if not isstring(text) or text == "" then return nil, "no text" end
+	if #text > 64 * 1024 * 1024 then return nil, "BVH file exceeds the 64 MiB safety limit" end
+	text = string.gsub(text, "^\239\187\191", "")
+	local lines = {}
 	for line in text:gmatch("[^\r\n]+") do
 		line = trim(line)
-		if line ~= "" then
-			if line == "MOTION" then inMotion = true end
-			lines[#lines + 1] = { text = line, motion = inMotion }
-		end
+		if line ~= "" then lines[#lines + 1] = line end
 	end
-	local joints, stack = {}, {}
-	local cur
-	for _, ln in ipairs(lines) do
-		if ln.motion then break end
-		local w = {}
-		for word in ln.text:gmatch("%S+") do w[#w + 1] = word end
-		if w[1] == "ROOT" or w[1] == "JOINT" then
-			-- a joint name may contain spaces ("Bip01 Pelvis"), and the opening brace follows it
-			local name = trim((ln.text:match("^%S+%s+(.-)%s*{%s*$") or ln.text:match("^%S+%s+(.+)$") or w[2] or ""))
-			cur = { name = name, parent = #stack > 0 and stack[#stack] or nil, offset = Vector(0, 0, 0), channels = {} }
-			joints[#joints + 1] = cur
-			stack[#stack + 1] = cur
-		elseif w[1] == "End" then
-			-- the end site has no keys of its own, and its OFFSET must not be taken for the
-			-- joint it hangs from; the sentinel is popped by its closing brace
+	local motionLine
+	for i, line in ipairs(lines) do
+		if string.upper(line) == "MOTION" then motionLine = i break end
+	end
+	if not motionLine then return nil, "missing MOTION section" end
+
+	local joints, stack, names = {}, {}, {}
+	local rootCount, totalChannels = 0, 0
+	local current
+	local endSiteHasOffset
+	local MAX_JOINTS, MAX_CHANNELS = 256, 768
+	local function numberAt(words, index, label)
+		local value = tonumber(words[index])
+		if not value or value ~= value or value == math.huge or value == -math.huge then
+			return nil, "invalid " .. label
+		end
+		return value
+	end
+	for i = 1, motionLine - 1 do
+		local line = lines[i]
+		local words = {}
+		for word in line:gmatch("%S+") do words[#words + 1] = word end
+		local command = string.upper(words[1] or "")
+		if command == "ROOT" or command == "JOINT" then
+			local name = trim((line:match("^%S+%s+(.-)%s*{%s*$") or line:match("^%S+%s+(.+)$") or ""))
+			name = trim(name:gsub("%s*{%s*$", ""))
+			if name == "" then return nil, "joint without a name at hierarchy line " .. i end
+			if stack[#stack] == false then return nil, "joint declared inside End Site" end
+			if command == "JOINT" and not stack[#stack] then return nil, "JOINT without a parent: " .. name end
+			if command == "ROOT" then
+				rootCount = rootCount + 1
+				if rootCount > 1 or #stack > 0 then return nil, "BVH must contain exactly one root" end
+			end
+			if #joints >= MAX_JOINTS then return nil, "BVH exceeds the 256-joint safety limit" end
+			local key = string.lower(name)
+			if names[key] then return nil, "duplicate joint name: " .. name end
+			local joint = {
+				name = name,
+				parent = stack[#stack],
+				offset = Vector(0, 0, 0),
+				channels = {},
+				hasOffset = false,
+				hasChannels = false,
+			}
+			if joint.parent == false then return nil, "invalid parent for " .. name end
+			joints[#joints + 1] = joint
+			names[key] = joint
+			stack[#stack + 1] = joint
+			current = joint
+		elseif command == "END" and string.lower(words[2] or "") == "site" then
+			if #words ~= 2 then return nil, "invalid End Site declaration at hierarchy line " .. i end
+			if not stack[#stack] or stack[#stack] == false then return nil, "End Site without a parent" end
 			stack[#stack + 1] = false
-			cur = nil
-		elseif w[1] == "{" then
-			-- opened
-		elseif w[1] == "}" then
-			-- close a joint -> its parent; close an End Site -> the joint it belonged to
+			endSiteHasOffset = false
+			current = nil
+		elseif command == "HIERARCHY" then
+			if i ~= 1 or #words ~= 1 then return nil, "invalid HIERARCHY declaration" end
+		elseif command == "{" then
+			-- Braces may be on their own line; ROOT/JOINT already pushed the node.
+		elseif command == "}" then
+			if #stack == 0 then return nil, "unexpected closing brace" end
+			if stack[#stack] == false and not endSiteHasOffset then
+				return nil, "End Site without OFFSET at hierarchy line " .. i
+			end
+			local wasEndSite = stack[#stack] == false
 			table.remove(stack)
-			cur = stack[#stack]
-		elseif w[1] == "OFFSET" and cur then
-			cur.offset = Vector(tonumber(w[2]) or 0, tonumber(w[3]) or 0, tonumber(w[4]) or 0)
-		elseif w[1] == "CHANNELS" and cur then
-			for i = 3, #w do cur.channels[#cur.channels + 1] = w[i] end
+			if wasEndSite then endSiteHasOffset = nil end
+			current = stack[#stack]
+			if current == false then current = nil end
+		elseif command == "OFFSET" then
+			-- End Site has an OFFSET but is not a named joint and has no channels.
+			-- Validate it, then ignore it for skeletal motion mapping.
+			if #words ~= 4 then return nil, "OFFSET must contain exactly three values at hierarchy line " .. i end
+			local x, ex = numberAt(words, 2, "OFFSET X")
+			local y, ey = numberAt(words, 3, "OFFSET Y")
+			local z, ez = numberAt(words, 4, "OFFSET Z")
+			if not x then return nil, ex end
+			if not y then return nil, ey end
+			if not z then return nil, ez end
+			if math.abs(x) > 1000000 or math.abs(y) > 1000000 or math.abs(z) > 1000000 then
+				return nil, "unreasonable OFFSET at hierarchy line " .. i
+			end
+			if current then
+				if current.hasOffset then return nil, "duplicate OFFSET on " .. current.name end
+				current.offset = Vector(x, y, z)
+				current.hasOffset = true
+			elseif stack[#stack] == false then
+				if endSiteHasOffset then return nil, "duplicate End Site OFFSET at hierarchy line " .. i end
+				endSiteHasOffset = true
+			else
+				return nil, "OFFSET outside a joint at hierarchy line " .. i
+			end
+		elseif command == "CHANNELS" then
+			if not current then return nil, "CHANNELS outside a joint at hierarchy line " .. i end
+			if current.hasChannels then return nil, "duplicate CHANNELS on " .. current.name end
+			local declared = tonumber(words[2] or "")
+			if not declared or declared ~= declared or declared == math.huge or declared < 0
+				or declared ~= math.floor(declared) then
+				return nil, "invalid CHANNELS count on " .. current.name
+			end
+			if totalChannels + declared > MAX_CHANNELS then return nil, "BVH exceeds the 768-channel safety limit" end
+			if #words - 2 ~= declared then
+				return nil, "CHANNELS count mismatch on " .. current.name
+			end
+			local seen = {}
+			for ci = 3, #words do
+				local raw = words[ci]
+				local axis = string.upper(string.sub(raw, 1, 1))
+				local kind = string.lower(string.sub(raw, 2))
+				if (axis ~= "X" and axis ~= "Y" and axis ~= "Z") or (kind ~= "position" and kind ~= "rotation") then
+					return nil, "unsupported channel " .. raw .. " on " .. current.name
+				end
+				local channel = axis .. kind
+				if seen[channel] then return nil, "duplicate channel " .. channel .. " on " .. current.name end
+				seen[channel] = true
+				current.channels[#current.channels + 1] = channel
+			end
+			current.hasChannels = true
+			totalChannels = totalChannels + declared
+		else
+			return nil, "unsupported hierarchy statement at line " .. i .. ": " .. line
 		end
 	end
-	local frames, frameTime = {}, 1 / 24
-	for _, ln in ipairs(lines) do
-		local w = {}
-		for word in ln.text:gmatch("%S+") do w[#w + 1] = word end
-		if w[1] == "Frame" and w[2] == "Time:" then
-			frameTime = tonumber(w[3]) or frameTime
-		elseif ln.motion and w[1] ~= "MOTION" and w[1] ~= "Frames:" then
-			local vals = {}
-			for v in ln.text:gmatch("%S+") do vals[#vals + 1] = tonumber(v) or 0 end
-			if #vals > 0 then frames[#frames + 1] = vals end
+	if rootCount ~= 1 or #joints == 0 then return nil, "missing or invalid ROOT joint" end
+	if #stack ~= 0 then return nil, "unclosed hierarchy braces" end
+	for _, joint in ipairs(joints) do
+		if not joint.hasOffset then return nil, "missing OFFSET on " .. joint.name end
+		if not joint.hasChannels then return nil, "missing CHANNELS on " .. joint.name end
+	end
+	if totalChannels <= 0 then return nil, "BVH contains no motion channels" end
+
+	local declaredFrames, frameTime
+	local values = {}
+	for i = motionLine + 1, #lines do
+		local line = lines[i]
+		local lowerLine = string.lower(line)
+		local frameCountText = lowerLine:match("^frames:%s*(%S+)")
+		local frameTimeText = lowerLine:match("^frame%s+time:%s*(%S+)")
+		if frameCountText then
+			if declaredFrames then return nil, "duplicate Frames declaration" end
+			declaredFrames = tonumber(frameCountText)
+			if not declaredFrames or declaredFrames ~= declaredFrames or declaredFrames == math.huge
+				or declaredFrames < 1 or declaredFrames ~= math.floor(declaredFrames) then
+				return nil, "invalid Frames declaration"
+			end
+			if declaredFrames > 30000 then return nil, "BVH exceeds the 30000-frame safety limit" end
+		elseif frameTimeText then
+			if frameTime then return nil, "duplicate Frame Time declaration" end
+			frameTime = tonumber(frameTimeText)
+			if not frameTime or frameTime <= 0 or frameTime ~= frameTime or frameTime == math.huge then
+				return nil, "invalid Frame Time declaration"
+			end
+			local fps = 1 / frameTime
+			if fps < 1 or fps > 1000 then return nil, "Frame Time is outside the supported 1-1000 FPS range" end
+		else
+			if not declaredFrames or not frameTime then
+				return nil, "motion data appeared before Frames and Frame Time declarations"
+			end
+			if declaredFrames * totalChannels > 2500000 then
+				return nil, "BVH exceeds the 2500000-motion-value safety limit"
+			end
+			for token in line:gmatch("%S+") do
+				local value = tonumber(token)
+				if not value or value ~= value or value == math.huge or value == -math.huge then
+					return nil, "non-numeric motion value near line " .. i
+				end
+				values[#values + 1] = value
+			end
 		end
 	end
-	if #joints == 0 or #frames == 0 then return nil, "empty BVH" end
-	return { joints = joints, frames = frames, frameTime = math.max(frameTime, 1 / 240) }
+	if not declaredFrames then return nil, "missing Frames declaration" end
+	if not frameTime then return nil, "missing Frame Time declaration" end
+	local expectedValues = declaredFrames * totalChannels
+	if expectedValues > 2500000 then return nil, "BVH exceeds the 2500000-motion-value safety limit" end
+	if #values ~= expectedValues then
+		return nil, string.format("motion value count mismatch: expected %d (%d frames x %d channels), got %d",
+			expectedValues, declaredFrames, totalChannels, #values)
+	end
+
+	local frames, cursor = {}, 1
+	for fi = 1, declaredFrames do
+		local frame = {}
+		for ci = 1, totalChannels do
+			frame[ci] = values[cursor]
+			cursor = cursor + 1
+		end
+		frames[fi] = frame
+	end
+	return {
+		joints = joints,
+		frames = frames,
+		frameTime = frameTime,
+		declaredFrames = declaredFrames,
+		totalChannels = totalChannels,
+		jointByName = names,
+	}
 end
 
 local function norm(name)
 	name = string.lower(name or "")
 	name = string.gsub(name, "^valvebiped%.bip01_", "")
-	name = string.gsub(name, "[%.%s_%-:]", "")
+	name = string.gsub(name, "[%._%s_%-:]", "")
 	return name
 end
 
--- The parts of a skeleton, by the words mocap files use for them: Mixamo's LeftUpLeg, a BVH's
--- LeftLeg, ValveBiped's Bip01 L Thigh. The first word found wins, so the longer names come first.
--- A bare "arm" or "leg" is ambiguous (an upper arm and a forearm, a thigh and a calf): both are
--- offered and the free bone decides.
 local PARTS = {
 	{ "pelvis", "pelvis" }, { "hips", "pelvis" }, { "hip", "pelvis" }, { "root", "pelvis" },
 	{ "spine", "spine" }, { "chest", "spine" }, { "torso", "spine" }, { "abdomen", "spine" },
 	{ "neck", "neck" }, { "head", "head" },
-	{ "clavicle", "clavicle" }, { "shoulder", "clavicle" },
+	{ "collar", "clavicle" }, { "clavicle", "clavicle" },
 	{ "upperarm", "upperarm" }, { "humerus", "upperarm" },
+	{ "shoulder", "clavicle" },
 	{ "forearm", "forearm" }, { "lowerarm", "forearm" }, { "elbow", "forearm" },
 	{ "arm", { "upperarm", "forearm" } },
 	{ "thumb", "thumb" }, { "finger", "finger" }, { "index", "finger" }, { "middle", "finger" },
@@ -103,31 +265,26 @@ local PARTS = {
 }
 
 local function partsOf(name)
-	local s = string.lower(name or "")
-	-- the prefixes mocap files and ValveBiped put in front (Mixamo: "mixamorig:LeftUpLeg")
-	s = string.gsub(s, "^mixamorig", "")
-	s = string.gsub(s, "^valvebiped%.bip0?1", "")
-	s = string.gsub(s, "^valvebiped%.", "")
-	s = string.gsub(s, "^bip0?1", "")
-	s = string.gsub(s, "^bip", "")
-	s = string.gsub(s, "^[%._%-%s:]+", "")
-	-- the side is a word (LeftUpLeg, RightArm) or one letter before a separator (L_Thigh, R Calf);
-	-- without a separator "leg" and "ring" would lose their first letter to it
-	local side, rest = "", s
-	if string.sub(s, 1, 4) == "left" then side, rest = "l", string.sub(s, 5)
-	elseif string.sub(s, 1, 5) == "right" then side, rest = "r", string.sub(s, 6)
-	elseif string.match(string.sub(s, 1, 2), "^[lr][%._%-%s]") then side, rest = string.sub(s, 1, 1), string.sub(s, 3) end
+	local value = string.lower(name or "")
+	value = string.gsub(value, "^mixamorig", "")
+	value = string.gsub(value, "^valvebiped%.bip0?1", "")
+	value = string.gsub(value, "^valvebiped%.", "")
+	value = string.gsub(value, "^bip0?1", "")
+	value = string.gsub(value, "^bip", "")
+	value = string.gsub(value, "^[%._%-%s:]+", "")
+	local side, rest = "", value
+	if string.sub(value, 1, 4) == "left" then side, rest = "l", string.sub(value, 5)
+	elseif string.sub(value, 1, 5) == "right" then side, rest = "r", string.sub(value, 6)
+	elseif string.match(string.sub(value, 1, 2), "^[lr][%._%-%s]") then side, rest = string.sub(value, 1, 1), string.sub(value, 3) end
 	rest = string.gsub(rest, "[%._%-%s:]", "")
 	if rest == "" then return nil end
-	for _, p in ipairs(PARTS) do
-		if string.find(rest, p[1], 1, true) then
-			return type(p[2]) == "table" and p[2] or { p[2] }, side, rest
+	for _, part in ipairs(PARTS) do
+		if string.find(rest, part[1], 1, true) then
+			return type(part[2]) == "table" and part[2] or { part[2] }, side, rest
 		end
 	end
 end
 
--- how well a BVH joint name fits a bone: the same part (thigh/leg, forearm/elbow), the same
--- side, and the same number (spine 1 — spine 1)
 local function boneScore(joint, bone)
 	local jn, bn = norm(joint), norm(bone)
 	if jn == "" or bn == "" then return 0 end
@@ -143,13 +300,9 @@ local function boneScore(joint, bone)
 			if a == b then
 				local score = 100
 				if js ~= "" and bs ~= "" then
-					if js ~= bs then score = 0
-					else score = score + 50 end
-				elseif js ~= "" or bs ~= "" then
-					score = score + 5       -- only one name says the side: possible, but weaker
-				else
-					score = score + 20
-				end
+					if js ~= bs then score = 0 else score = score + 50 end
+				elseif js ~= "" or bs ~= "" then score = score + 5
+				else score = score + 20 end
 				if score > 0 then
 					if ji == bi then score = score + 10
 					else score = score - math.min(math.abs(ji - bi) * 3, 20) end
@@ -161,21 +314,125 @@ local function boneScore(joint, bone)
 	return best
 end
 
--- [joint name] = bone index, each bone used once
-function UI.BVHAutoMap(bvh, ent)
-	local out, used = {}, {}
-	local bones = ent:GetBoneCount()
-	for _, j in ipairs(bvh.joints) do
-		local best, bestScore = nil, 0
-		for i = 0, bones - 1 do
-			if not used[i] then
-				local sc = boneScore(j.name, ent:GetBoneName(i))
-				if sc > bestScore then best, bestScore = i, sc end
+local function buildJointIndex(bvh)
+	local index = {}
+	for _, joint in ipairs(bvh.joints) do index[norm(joint.name)] = joint end
+	return index
+end
+
+local function isDirectChild(index, childName, parentName)
+	local child = index[norm(childName)]
+	local parent = index[norm(parentName)]
+	return child ~= nil and parent ~= nil and child.parent == parent
+end
+
+local function detectRGBMoCapProfile(bvh)
+	local index = bvh.jointByName or buildJointIndex(bvh)
+	local root = bvh.joints and bvh.joints[1]
+	-- RGB MoCap's documented SMPL source exports have exactly 52 joints with Hips root.
+	-- Treat partial/name-similar rigs as foreign instead of guessing their semantics.
+	if not root or norm(root.name) ~= "hips" or root.parent ~= nil or #bvh.joints ~= 52 then
+		return "foreign", index
+	end
+	local bipedTorso = isDirectChild(index, "Chest", "Hips")
+		and isDirectChild(index, "Chest2", "Chest")
+		and isDirectChild(index, "Chest3", "Chest2")
+	local bipedLeft = isDirectChild(index, "LeftCollar", "Chest3")
+		and isDirectChild(index, "LeftShoulder", "LeftCollar")
+		and isDirectChild(index, "LeftElbow", "LeftShoulder")
+		and isDirectChild(index, "LeftWrist", "LeftElbow")
+	local bipedRight = isDirectChild(index, "RightCollar", "Chest3")
+		and isDirectChild(index, "RightShoulder", "RightCollar")
+		and isDirectChild(index, "RightElbow", "RightShoulder")
+		and isDirectChild(index, "RightWrist", "RightElbow")
+	if bipedTorso and bipedLeft and bipedRight then return "biped", index end
+
+	local genericTorso = isDirectChild(index, "Spine", "Hips")
+		and isDirectChild(index, "Spine1", "Spine")
+		and isDirectChild(index, "Spine2", "Spine1")
+	local genericLeft = isDirectChild(index, "LeftShoulder", "Spine2")
+		and isDirectChild(index, "LeftArm", "LeftShoulder")
+		and isDirectChild(index, "LeftForeArm", "LeftArm")
+		and isDirectChild(index, "LeftHand", "LeftForeArm")
+	local genericRight = isDirectChild(index, "RightShoulder", "Spine2")
+		and isDirectChild(index, "RightArm", "RightShoulder")
+		and isDirectChild(index, "RightForeArm", "RightArm")
+		and isDirectChild(index, "RightHand", "RightForeArm")
+	if genericTorso and genericLeft and genericRight then return "generic", index end
+	return "foreign", index
+end
+
+local function buildRGBMoCapBoneAliases(profile)
+	local aliases = {}
+	local function add(source, target)
+		aliases[norm(source)] = target
+	end
+	add("Hips", "ValveBiped.Bip01_Pelvis")
+	add("Neck", "ValveBiped.Bip01_Neck1")
+	add("Head", "ValveBiped.Bip01_Head1")
+	if profile == "biped" then
+		add("Chest", "ValveBiped.Bip01_Spine")
+		add("Chest2", "ValveBiped.Bip01_Spine1")
+		add("Chest3", "ValveBiped.Bip01_Spine2")
+		for _, side in ipairs({ "Left", "Right" }) do
+			local prefix = side == "Left" and "L" or "R"
+			add(side .. "Collar", "ValveBiped.Bip01_" .. prefix .. "_Clavicle")
+			add(side .. "Shoulder", "ValveBiped.Bip01_" .. prefix .. "_UpperArm")
+			add(side .. "Elbow", "ValveBiped.Bip01_" .. prefix .. "_Forearm")
+			add(side .. "Wrist", "ValveBiped.Bip01_" .. prefix .. "_Hand")
+			add(side .. "Hip", "ValveBiped.Bip01_" .. prefix .. "_Thigh")
+			add(side .. "Knee", "ValveBiped.Bip01_" .. prefix .. "_Calf")
+			add(side .. "Ankle", "ValveBiped.Bip01_" .. prefix .. "_Foot")
+			add(side .. "Toe", "ValveBiped.Bip01_" .. prefix .. "_Toe0")
+			for finger = 0, 4 do
+				add(side .. "Finger" .. finger, "ValveBiped.Bip01_" .. prefix .. "_Finger" .. finger)
+				add(side .. "Finger" .. finger .. "1", "ValveBiped.Bip01_" .. prefix .. "_Finger" .. finger .. "1")
+				add(side .. "Finger" .. finger .. "2", "ValveBiped.Bip01_" .. prefix .. "_Finger" .. finger .. "2")
 			end
 		end
-		if best and bestScore >= 100 then out[j.name] = best; used[best] = true end
+	else
+		add("Spine", "ValveBiped.Bip01_Spine")
+		add("Spine1", "ValveBiped.Bip01_Spine1")
+		add("Spine2", "ValveBiped.Bip01_Spine2")
+		for _, side in ipairs({ "Left", "Right" }) do
+			local prefix = side == "Left" and "L" or "R"
+			add(side .. "Shoulder", "ValveBiped.Bip01_" .. prefix .. "_Clavicle")
+			add(side .. "Arm", "ValveBiped.Bip01_" .. prefix .. "_UpperArm")
+			add(side .. "ForeArm", "ValveBiped.Bip01_" .. prefix .. "_Forearm")
+			add(side .. "Hand", "ValveBiped.Bip01_" .. prefix .. "_Hand")
+			add(side .. "UpLeg", "ValveBiped.Bip01_" .. prefix .. "_Thigh")
+			add(side .. "Leg", "ValveBiped.Bip01_" .. prefix .. "_Calf")
+			add(side .. "Foot", "ValveBiped.Bip01_" .. prefix .. "_Foot")
+			add(side .. "ToeBase", "ValveBiped.Bip01_" .. prefix .. "_Toe0")
+			local fingerTypes = { "Thumb", "Index", "Middle", "Ring", "Pinky" }
+			for fi, fingerType in ipairs(fingerTypes) do
+				local targetFinger = fi - 1
+				add(side .. "Hand" .. fingerType .. "1", "ValveBiped.Bip01_" .. prefix .. "_Finger" .. targetFinger)
+				add(side .. "Hand" .. fingerType .. "2", "ValveBiped.Bip01_" .. prefix .. "_Finger" .. targetFinger .. "1")
+				add(side .. "Hand" .. fingerType .. "3", "ValveBiped.Bip01_" .. prefix .. "_Finger" .. targetFinger .. "2")
+			end
+		end
 	end
-	return out
+	return aliases
+end
+
+local RGBMOCAP_ARM_CHILDREN = {
+	generic = {
+		LeftArm = "LeftForeArm", LeftForeArm = "LeftHand",
+		RightArm = "RightForeArm", RightForeArm = "RightHand",
+	},
+	biped = {
+		LeftShoulder = "LeftElbow", LeftElbow = "LeftWrist",
+		RightShoulder = "RightElbow", RightElbow = "RightWrist",
+	},
+}
+
+local function findTargetBoneByName(ent, targetName)
+	if not targetName then return nil end
+	for i = 0, ent:GetBoneCount() - 1 do
+		if ent:GetBoneName(i) == targetName then return i end
+	end
+	return nil
 end
 
 -- Exact ValveBiped names for the standard BVH/Mixamo joints: the part matcher can pick a
@@ -255,22 +512,46 @@ local VALVE_BONES = {
 }
 
 local function findBone(ent, name, map)
-	if map and map[name] ~= nil then return map[name] end
+	if map and map[name] ~= nil then
+		local mapped = map[name]
+		if isnumber(mapped) and mapped >= 0 and mapped < ent:GetBoneCount() then return math.floor(mapped) end
+	end
 	local vb = VALVE_BONES[name]
 	if vb then
-		for i = 0, ent:GetBoneCount() - 1 do
-			if ent:GetBoneName(i) == vb then return i end
-		end
+		local exact = findTargetBoneByName(ent, vb)
+		if exact ~= nil then return exact end
 	end
-	local n = norm(name)
-	if n == "" then return nil end
 	local best, bestScore = nil, 0
 	for i = 0, ent:GetBoneCount() - 1 do
-		local sc = boneScore(name, ent:GetBoneName(i))
-		if sc > bestScore then best, bestScore = i, sc end
+		local score = boneScore(name, ent:GetBoneName(i))
+		if score > bestScore then best, bestScore = i, score end
 	end
 	if best and bestScore >= 100 then return best end
 	return nil
+end
+
+function UI.BVHGetSourceProfile(bvh)
+	local profile = detectRGBMoCapProfile(bvh)
+	return profile
+end
+
+function UI.BVHAutoMap(bvh, ent)
+	local out, used = {}, {}
+	local profile = detectRGBMoCapProfile(bvh)
+	local aliases = profile ~= "foreign" and buildRGBMoCapBoneAliases(profile) or nil
+	for _, joint in ipairs(bvh.joints) do
+		local exactName = aliases and aliases[norm(joint.name)]
+		local best = exactName and findTargetBoneByName(ent, exactName) or nil
+		-- For known RGB MoCap profiles, never let fuzzy matching reinterpret a semantic
+		-- role (e.g. Biped Shoulder) when the expected target bone is absent. Custom
+		-- targets can still be mapped explicitly in the bone-map editor.
+		if best == nil and profile == "foreign" then best = findBone(ent, joint.name, nil) end
+		if best ~= nil and not used[best] then
+			out[joint.name] = best
+			used[best] = true
+		end
+	end
+	return out
 end
 
 -- A mapping kept per model (bone names, not indices: the model may get another skeleton)
@@ -293,13 +574,15 @@ end
 
 local function resolveMap(ent, map)
 	local out = {}
-	for jname, v in pairs(map or {}) do
-		if isstring(v) then
+	for jointName, value in pairs(map or {}) do
+		if isstring(value) then
+			local wanted = norm(value)
 			for i = 0, ent:GetBoneCount() - 1 do
-				if norm(ent:GetBoneName(i)) == norm(v) then out[jname] = i; break end
+				if norm(ent:GetBoneName(i)) == wanted then out[jointName] = i break end
 			end
-		elseif isnumber(v) then
-			out[jname] = v
+		elseif isnumber(value) then
+			local index = math.floor(value)
+			if index >= 0 and index < ent:GetBoneCount() then out[jointName] = index end
 		end
 	end
 	return out
@@ -320,9 +603,8 @@ local function restPositions(bvh)
 	return pos
 end
 
--- Which axis of the file is up: BVH files are Y-up as a rule (Mixamo, MotionBuilder), while
--- 3ds Max / Biped files and Source are Z-up. The head is on the spine either way, so its rest
--- place (or the first chain of the spine) says the axis; the arms in a T-pose would not.
+-- Infer up-axis for foreign BVH files. RGB MoCap profiles are explicitly Y-up per
+-- their exporter contract and bypass this heuristic during import.
 local function upAxis(bvh)
 	local rest = restPositions(bvh)
 	local root = bvh.joints[1]
@@ -455,8 +737,9 @@ local function axisAngleMatrix(axis, deg)
 	return gm
 end
 
--- world transforms of the joints at one frame. Positions are built in file axes and mapped
--- once; turns are conjugated P * R * P^-1.
+-- World transforms of the joints at one frame. Motion values are consumed in the exact
+-- HIERARCHY/CHANNELS order (including per-joint Euler order); positions are built in file
+-- axes and mapped once, while turns are conjugated P * R * P^-1.
 local function frameTransforms(bvh, vals, map, up)
 	local pos, rot = {}, {}
 	local vi = 1
@@ -464,7 +747,9 @@ local function frameTransforms(bvh, vals, map, up)
 		local px, py, pz = 0, 0, 0
 		local R = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }
 		for _, ch in ipairs(j.channels) do
-			local v = tonumber(vals[vi]) or 0; vi = vi + 1
+			local v = vals[vi]
+			vi = vi + 1
+			if not isnumber(v) then error("validated BVH frame is missing channel value " .. tostring(vi - 1)) end
 			if ch == "Xposition" then px = v elseif ch == "Yposition" then py = v elseif ch == "Zposition" then pz = v
 			elseif ch == "Xrotation" then R = matMul(R, rotMatrix("X", v))
 			elseif ch == "Yrotation" then R = matMul(R, rotMatrix("Y", v))
@@ -504,35 +789,62 @@ end
 local function autoScale(ent, bvh, mapping)
 	local rest = restPositions(bvh)
 	local root = bvh.joints[1]
-	if not root then return 1 end
+	if not root or not rest[root] then return nil end
+	local rootIndex = mapping and mapping[root.name]
+	local rootName = rootIndex and ent:GetBoneName(rootIndex) or nil
+	local rootBind = rootName and VB_BIND[rootName]
+	if rootBind then
+		local rootPoint = Vector(rootBind.p[1], rootBind.p[2], rootBind.p[3])
+		local ratios = {}
+		for _, joint in ipairs(bvh.joints) do
+			local bi = mapping and mapping[joint.name]
+			local bind = bi and VB_BIND[ent:GetBoneName(bi)]
+			local targetName = bi and ent:GetBoneName(bi) or ""
+			local isFinger = string.find(targetName, "Finger", 1, true) ~= nil
+			if bind and not isFinger then
+				local sourceDistance = (rest[joint] - rest[root]):Length()
+				local targetPoint = Vector(bind.p[1], bind.p[2], bind.p[3])
+				local targetDistance = targetPoint:Distance(rootPoint)
+				if sourceDistance > 0.05 and targetDistance > 1 then
+					local ratio = targetDistance / sourceDistance
+					if ratio >= 5 and ratio <= 100 then ratios[#ratios + 1] = ratio end
+				end
+			end
+		end
+		if #ratios >= 3 then
+			table.sort(ratios)
+			return ratios[math.floor((#ratios + 1) / 2)]
+		end
+	end
+	-- Foreign/custom skeleton fallback: keep the addon's original body-position estimate.
 	local rag = C.IsRagdoll(ent)
 	local rootBody = rag and ent:GetPhysicsObjectNum(0)
 	local rootPos = rag and rootBody and rootBody:GetPos() or ent:GetPos()
 	local ratios, used = {}, {}
-	for _, j in ipairs(bvh.joints) do
-		local bi = findBone(ent, j.name, mapping)
+	for _, joint in ipairs(bvh.joints) do
+		local bi = findBone(ent, joint.name, mapping)
 		if bi then
-			local key, mp
+			local key, modelPos
 			if rag then
-				local pi = SPeditor.PhysOfBoneUp(ent, bi)
-				local p = pi and ent:GetPhysicsObjectNum(pi)
-				if p then key, mp = pi, p:GetPos() end
+				local physIndex = SPeditor.PhysOfBoneUp(ent, bi)
+				local phys = physIndex and ent:GetPhysicsObjectNum(physIndex)
+				if phys then key, modelPos = physIndex, phys:GetPos() end
 			else
-				key, mp = bi, ent:GetBonePosition(bi)
+				key, modelPos = bi, ent:GetBonePosition(bi)
 			end
-			if key and mp and not used[key] then
+			if key and modelPos and not used[key] then
 				used[key] = true
-				local d = (rest[j] - rest[root]):Length()
-				local dm = rootPos:Distance(mp)
-				if d > 1 and dm > 1 then ratios[#ratios + 1] = dm / d end
+				local sourceDistance = (rest[joint] - rest[root]):Length()
+				local targetDistance = rootPos:Distance(modelPos)
+				if sourceDistance > 1 and targetDistance > 1 then ratios[#ratios + 1] = targetDistance / sourceDistance end
 			end
 		end
 	end
 	if #ratios < 3 then return nil end
 	table.sort(ratios)
-	local s = ratios[math.floor((#ratios + 1) / 2)]
-	if not s or s ~= s or s < 0.005 or s > 500 then return nil end
-	return s
+	local scale = ratios[math.floor((#ratios + 1) / 2)]
+	if not scale or scale ~= scale or scale < 0.005 or scale > 500 then return nil end
+	return scale
 end
 
 -- no usable limb pairs: the rest height tells the units (metres, inches, centimetres)
@@ -559,40 +871,95 @@ function UI.ImportBVH(path, ent, start, mapping)
 	start = math.floor(tonumber(start) or 0)
 	local raw = file.Read(path, "DATA")
 	local bvh, err = parseBVH(raw)
-	if not bvh then SPeditor.Notify("#bvh_bad|" .. tostring(err), 1) return nil end
+	if not bvh then SPeditor.Notify("#bvh_bad|" .. tostring(err), 1) print("[GMFM-RGBMOCAP-V42] import rejected:", err) return nil end
 	if not IsValid(ent) then SPeditor.Notify("#sa_smh_no_target", 1) return nil end
-	local map = mapping and resolveMap(ent, mapping) or nil
-	-- the file may be Y-up and in centimetres (a Mixamo or MotionBuilder BVH); the model is
-	-- Z-up and in Source units. The rest skeleton says the up axis, the model's own limbs — the
-	-- scale.
-	local up = upAxis(bvh)
-	local axisFn = up ~= 3 and axisMap(up) or nil
-	local scale = autoScale(ent, bvh, map) or unitScale(bvh)
 
+	local profile, jointIndex = detectRGBMoCapProfile(bvh)
+	local profileAliases = profile ~= "foreign" and buildRGBMoCapBoneAliases(profile) or nil
+	local savedMap = mapping and resolveMap(ent, mapping) or {}
+	local jointBone, usedBones = {}, {}
+	local mappedCount, unmapped = 0, {}
+	-- Exact profile aliases override saved per-model mappings. Those maps can contain
+	-- old Shoulder -> Clavicle decisions from before profile-aware import existed.
+	for _, joint in ipairs(bvh.joints) do
+		local targetName = profileAliases and profileAliases[norm(joint.name)] or nil
+		local boneIndex = targetName and findTargetBoneByName(ent, targetName) or nil
+		if boneIndex == nil and profileAliases then
+			-- Exact RGB aliases are authoritative. If the selected model lacks that
+			-- target, only an explicit user map may provide a substitute.
+			boneIndex = savedMap[joint.name]
+		elseif boneIndex == nil then
+			boneIndex = findBone(ent, joint.name, savedMap)
+		end
+		if boneIndex ~= nil and not usedBones[boneIndex] then
+			jointBone[joint] = boneIndex
+			usedBones[boneIndex] = true
+			mappedCount = mappedCount + 1
+		else
+			unmapped[#unmapped + 1] = joint.name
+		end
+	end
+	local map = {}
+	for joint, bi in pairs(jointBone) do map[joint.name] = bi end
+	local scale = autoScale(ent, bvh, map) or unitScale(bvh)
+	local sourceFPS = 1 / bvh.frameTime
+	local gmfmFPS = math.floor(sourceFPS + 0.5)
+	if math.abs(sourceFPS - gmfmFPS) > 0.005 then
+		print("[GMFM-RGBMOCAP-V42] WARNING: GM:FM SMH uses integer FPS; source rate", sourceFPS,
+			"will be represented as", gmfmFPS, "FPS. For exact timing, export RGB MoCap at 30 FPS.")
+	end
+	-- RGB MoCap documents both BVH profiles as metre, Y-up exports. Other BVH sources
+	-- retain the addon's structural up-axis detection.
+	local up = profile ~= "foreign" and 2 or upAxis(bvh)
+	local axisFn = up ~= 3 and axisMap(up) or nil
 	local model = string.GetFileFromFilename(ent:GetModel() or "")
 	local out = { Map = game.GetMap(), Entities = { { Model = model, Frames = {} } } }
-	-- A ragdoll is moved by its physics bodies: the BVH joints become physbones (world places of
-	-- the bodies), not bone manipulations — manipulations do not move the bodies and the model
-	-- stayed in its T-pose. A model with a skeleton but no physics uses the bone offsets.
 	local rag = C.IsRagdoll(ent)
 	local rootJ = bvh.joints[1]
-	local baseBone, baseRot, Lbind, boneJoint, boneChild, baseRootB, rootBi, basePhysAng, baseEntP, baseEntA
-	-- unique joint -> bone map: two joints must not take the same model bone
-	local jointBone, usedBones = {}, {}
-	for _, jd in ipairs(bvh.joints) do
-		local bi = findBone(ent, jd.name, map)
-		if bi and not usedBones[bi] then jointBone[jd] = bi; usedBones[bi] = true end
-	end
+	local baseBone, baseRot, Lbind, boneJoint, baseRootB, rootBi, basePhysAng, baseEntP, baseEntA
+	local entityRot, entityRotInv
 	boneJoint = {}
-	for jd, bi in pairs(jointBone) do boneJoint[bi] = boneJoint[bi] or jd end
-	boneChild = {}
-	for jd, bi in pairs(jointBone) do
-		local pb = ent:GetBoneParent(bi)
-		if pb and pb >= 0 and not boneChild[pb] then boneChild[pb] = bi end
+	for _, joint in ipairs(bvh.joints) do
+		local bi = jointBone[joint]
+		if bi ~= nil then boneJoint[bi] = joint end
 	end
 	rootBi = rootJ and jointBone[rootJ]
+	local armChildNames = RGBMOCAP_ARM_CHILDREN[profile]
+	local armChildJoint = {}
+	if armChildNames then
+		for parentName, childName in pairs(armChildNames) do
+			local parentJoint = jointIndex[norm(parentName)]
+			local childJoint = jointIndex[norm(childName)]
+			if parentJoint and childJoint and childJoint.parent == parentJoint then
+				armChildJoint[parentJoint] = childJoint
+			end
+		end
+	end
+	print("[GMFM-RGBMOCAP-V42] profile:", profile == "biped" and "RGB MoCap 3ds Max Biped" or profile == "generic" and "RGB MoCap Generic/Blender" or "foreign BVH")
+	print("[GMFM-RGBMOCAP-V42] joints:", #bvh.joints, "frames:", #bvh.frames, "channels/frame:", bvh.totalChannels,
+		"frame time:", bvh.frameTime, "fps:", 1 / bvh.frameTime, "up axis:", up == 2 and "Y" or up == 1 and "X" or "Z",
+		"scale:", scale, "mapped:", mappedCount, "unmapped:", #unmapped)
+	for _, sourceName in ipairs(profile == "biped"
+		and { "LeftCollar", "LeftShoulder", "LeftElbow", "LeftWrist", "RightCollar", "RightShoulder", "RightElbow", "RightWrist" }
+		or { "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand" }) do
+		local joint = jointIndex[norm(sourceName)]
+		local bi = joint and jointBone[joint]
+		if joint then print("[GMFM-RGBMOCAP-V42]", joint.name, "->", bi and ent:GetBoneName(bi) or "UNMAPPED") end
+	end
+	if #unmapped > 0 then
+		local preview = {}
+		for i = 1, math.min(#unmapped, 12) do preview[#preview + 1] = unmapped[i] end
+		print("[GMFM-RGBMOCAP-V42] unmapped joints:", table.concat(preview, ", "), #unmapped > 12 and "..." or "")
+	end
+
 	if not rag then
 		baseEntP, baseEntA = ent:GetPos(), ent:GetAngles()
+		-- BVH rotations/directions are local to the capture character. Conjugate each
+		-- source world rotation by the selected entity's base rotation before combining
+		-- it with ValveBiped's world-space bind; rotate segment directions by the same
+		-- entity angle. This keeps a take correct when the target entity is not yaw=0.
+		entityRot = Matrix(); entityRot:SetAngles(baseEntA)
+		entityRotInv = entityRot:GetInverseTR()
 		-- a clean bind: reset manipulations, stop the sequence, rebuild the bone cache
 		if ent.SetPlaybackRate then pcall(ent.SetPlaybackRate, ent, 0) end
 		if ent.SetCycle then pcall(ent.SetCycle, ent, 0) end
@@ -610,7 +977,7 @@ function UI.ImportBVH(path, ent, start, mapping)
 			if vb then
 				local rot = Matrix(); rot:SetAngles(Angle(vb.a[1], vb.a[2], vb.a[3]))
 				local world = Matrix(); world:SetAngles(baseEntA)
-				local p = Vector(vb.p); p:Rotate(baseEntA); p = p + baseEntP
+				local p = Vector(vb.p[1] or 0, vb.p[2] or 0, vb.p[3] or 0); p:Rotate(baseEntA); p = p + baseEntP
 				baseBone[b] = { p = p, a = (world * rot):GetAngles() }
 			else
 				local m = ent.GetBoneMatrix and ent:GetBoneMatrix(b)
@@ -640,10 +1007,92 @@ function UI.ImportBVH(path, ent, start, mapping)
 			if IsValid(p) then basePhysAng[pi] = p:GetAngles() end
 		end
 	end
-	local restAll = restPositions(bvh)
-	local rootRest = rootJ and restAll[rootJ]
-	if rootRest and axisFn then rootRest = axisFn(rootRest) end
-	local firstRoot = frameTransforms(bvh, bvh.frames[1], axisFn, up)[rootJ]
+	local firstPos = frameTransforms(bvh, bvh.frames[1], axisFn, up)
+	local firstRoot = firstPos[rootJ]
+
+	-- V42: source/target bind-frame calibration for both upper arms and forearms.
+	-- V42 confirmed that a static OFFSET-based reference fixes the right upper arm,
+	-- while leaving forearm roll uncalibrated can transfer the source/target rest-axis
+	-- mismatch into the elbow. Calibrate every geometric arm segment from the BVH's
+	-- zero-channel rest direction, never from frame 1 (which may already be animated).
+	local segmentRestDirections, sourceRestUp = {}, nil
+	if not rag and (profile == "generic" or profile == "biped") then
+		local rest = restPositions(bvh)
+		sourceRestUp = Vector(0, 0, 1)
+		sourceRestUp:Rotate(baseEntA)
+		for sourceJoint, childJoint in pairs(armChildJoint) do
+			local bi = jointBone[sourceJoint]
+			local boneName = bi and ent:GetBoneName(bi) or ""
+			local isGeometricArmSegment = string.find(boneName, "UpperArm", 1, true) ~= nil
+				or string.find(boneName, "Forearm", 1, true) ~= nil
+			if isGeometricArmSegment and rest[sourceJoint] and rest[childJoint] then
+				local direction = rest[childJoint] - rest[sourceJoint]
+				if axisFn then direction = axisFn(direction) end
+				direction:Rotate(baseEntA)
+				if direction:LengthSqr() > 1e-8 then
+					segmentRestDirections[sourceJoint] = direction:GetNormalized()
+				end
+			end
+		end
+	end
+
+	local function projectPerpendicular(vector, axis, fallback)
+		local projected = vector - axis * vector:Dot(axis)
+		if projected:LengthSqr() < 1e-8 and fallback then
+			projected = fallback - axis * fallback:Dot(axis)
+		end
+		if projected:LengthSqr() < 1e-8 then return nil end
+		return projected:GetNormalized()
+	end
+
+	-- The same geometric solver and static neutral-pose calibration are used on all
+	-- four upper-arm/forearm segments. This keeps the left/right and upper/lower
+	-- segments on one rule instead of accumulating side-specific angle exceptions.
+	local function solveSegmentWorldRotation(sourceWorld, targetBind, sourceDirection, referenceDirection, referenceUp)
+		if not sourceDirection or sourceDirection:LengthSqr() < 1e-8 then return nil end
+		local direction = sourceDirection:GetNormalized()
+		local targetForward = targetBind:GetForward()
+		if targetForward:LengthSqr() < 1e-8 then return nil end
+		local alignAngle = rotFromTo(targetForward, direction)
+		local alignMatrix = Matrix()
+		alignMatrix:SetAngles(alignAngle)
+		local targetUp = targetBind:GetUp()
+		targetUp:Rotate(alignAngle)
+		local sourceUp = sourceWorld:GetUp()
+		local targetProjected = projectPerpendicular(targetUp, direction, targetBind:GetRight())
+		local sourceProjected = projectPerpendicular(sourceUp, direction, sourceWorld:GetRight())
+		if not targetProjected or not sourceProjected then return nil end
+		local rawRoll = math.deg(math.atan2(targetProjected:Cross(sourceProjected):Dot(direction),
+			targetProjected:Dot(sourceProjected)))
+		local roll, referenceRoll = rawRoll, nil
+		-- Subtracting the static rest-frame offset makes zero source rotation produce
+		-- zero additional twist on the target, including mirrored left/right segment bases.
+		-- V42 supplies rest references for upper arms and forearms; hands remain untouched.
+		if referenceDirection and referenceUp and referenceDirection:LengthSqr() > 1e-8 then
+			local referenceDir = referenceDirection:GetNormalized()
+			local referenceAlignAngle = rotFromTo(targetForward, referenceDir)
+			local referenceTargetUp = targetBind:GetUp()
+			referenceTargetUp:Rotate(referenceAlignAngle)
+			local referenceTargetProjected = projectPerpendicular(referenceTargetUp, referenceDir, targetBind:GetRight())
+			local referenceSourceProjected = projectPerpendicular(referenceUp, referenceDir, targetBind:GetRight())
+			if referenceTargetProjected and referenceSourceProjected then
+				referenceRoll = math.deg(math.atan2(referenceTargetProjected:Cross(referenceSourceProjected):Dot(referenceDir),
+					referenceTargetProjected:Dot(referenceSourceProjected)))
+				roll = roll - referenceRoll
+				while roll > 180 do roll = roll - 360 end
+				while roll < -180 do roll = roll + 360 end
+			end
+		end
+		return axisAngleMatrix(direction, roll) * alignMatrix * targetBind,
+			{ rawRoll = rawRoll, referenceRoll = referenceRoll, appliedRoll = roll }
+	end
+
+	local geometricTargetBones = {
+		["ValveBiped.Bip01_L_UpperArm"] = true,
+		["ValveBiped.Bip01_L_Forearm"] = true,
+		["ValveBiped.Bip01_R_UpperArm"] = true,
+		["ValveBiped.Bip01_R_Forearm"] = true,
+	}
 	local used = 0
 	for i, vals in ipairs(bvh.frames) do
 		local pos, ang = frameTransforms(bvh, vals, axisFn, up)
@@ -692,35 +1141,31 @@ function UI.ImportBVH(path, ent, start, mapping)
 				if b == rootBi and baseRootB then
 					local Rroot = Matrix(); Rroot:SetAngles(ang[rootJ])
 					local Broot = Matrix(); Broot:SetAngles(baseRootB.a)
-					d = Rroot * Broot
+					d = entityRot * Rroot * entityRotInv * Broot
 				elseif jd and baseBone[b] then
-					local Rj = Matrix(); Rj:SetAngles(ang[jd])
-					local Bb = Matrix(); Bb:SetAngles(baseBone[b].a)
-					local cb = boneChild[b]
-					local cjd = cb and boneJoint[cb]
-					if cjd and pos[jd] and pos[cjd] then
-						local sdir = pos[cjd] - pos[jd]
-						if sdir:LengthSqr() > 1e-8 then
-							sdir:Normalize()
-							local tdir = Bb:GetForward()
-							local q = rotFromTo(tdir, sdir)
-							local qm = Matrix(); qm:SetAngles(q)
-							local tup = Bb:GetUp(); tup:Rotate(q)
-							local sup = Rj:GetUp()
-							if math.abs(sup:Dot(sdir)) > 0.95 then sup = Rj:GetRight() end
-							local function plane(v)
-								local k = v:Dot(sdir)
-								return (v - sdir * k):GetNormalized()
-							end
-							local tu, su = plane(tup), plane(sup)
-							local tw = math.deg(math.atan2(tu:Cross(su):Dot(sdir), tu:Dot(su)))
-							d = axisAngleMatrix(sdir, tw) * qm * Bb
-						else
-							d = Rj * Bb
+					local sourceLocal = Matrix(); sourceLocal:SetAngles(ang[jd])
+					local sourceWorld = entityRot * sourceLocal * entityRotInv
+					local targetBind = Matrix(); targetBind:SetAngles(baseBone[b].a)
+					local boneName = ent:GetBoneName(b)
+					local desired, solveInfo
+					local childJoint = armChildJoint[jd]
+					if geometricTargetBones[boneName] and childJoint and pos[jd] and pos[childJoint] then
+						local sourceDirection = pos[childJoint] - pos[jd]
+						sourceDirection:Rotate(baseEntA)
+						local restDirection = segmentRestDirections[jd]
+						desired, solveInfo = solveSegmentWorldRotation(sourceWorld, targetBind, sourceDirection,
+							restDirection, sourceRestUp)
+						if solveInfo and i == 90 then
+							print("[GMFM-RGBMOCAP-V42] segment bind calibration:", boneName,
+								"source joint:", jd.name, "raw roll:", solveInfo.rawRoll,
+								"static rest offset:", solveInfo.referenceRoll, "applied roll:", solveInfo.appliedRoll,
+								"rest direction:", restDirection or "unavailable", "frame direction:", sourceDirection:GetNormalized())
 						end
-					else
-						d = Rj * Bb
 					end
+					-- Clavicles, hands, fingers, torso and legs use their source joint's
+					-- world rotation applied to the target bind. A hand is deliberately
+					-- not aimed at an arbitrary first finger child.
+					d = desired or (sourceWorld * targetBind)
 				elseif pb and pb >= 0 and Lbind[b] then
 					local pd = getDrel(pb)
 					if pd then d = pd * Lbind[b] end
@@ -745,12 +1190,15 @@ function UI.ImportBVH(path, ent, start, mapping)
 					end
 				end
 			end
-			-- root travel on the floor plane: the model walks, but its feet stay at the placed
-			-- height. Vertical Hips motion would lift it off the floor.
+			-- Preserve all three root-translation axes. Subtracting frame 1 keeps the
+			-- original take placement on the selected entity while retaining jumps, crouches,
+			-- and any vertical root motion from RGB MoCap.
 			local entP, entA = baseEntP, baseEntA
-			if rootJ and rootRest then
+			if rootJ and firstRoot then
 				local delta = (pos[rootJ] - firstRoot) * scale
-				entP = baseEntP + Vector(delta.x, delta.y, 0)
+				local travel = Vector(delta.x, delta.y, delta.z)
+				travel:Rotate(baseEntA)
+				entP = baseEntP + travel
 			end
 			ed = { position = { Pos = vecOut(entP), Ang = angOut(entA) }, bones = bones }
 		end
@@ -759,16 +1207,27 @@ function UI.ImportBVH(path, ent, start, mapping)
 			EaseIn = 0, EaseOut = 0,
 		}
 	end
+	print("[GMFM-RGBMOCAP-V42] generated bone tracks:", used, "of", mappedCount)
 	if used == 0 then SPeditor.Notify("#bvh_nobones", 1) return nil end
 	if not file.IsDir("smh", "DATA") then file.CreateDir("smh") end
 	local smhName = "bvh_" .. os.date("%Y%m%d_%H%M%S")
+	-- the save remembers where it came from: a BVH take is placed by the object's own yaw, not
+	-- by a ragdoll root body's bind angle (see smhImport), and that must hold when the same
+	-- save is loaded again from the SMH list
+	out.Entities[1].BVH = true
+	-- the root body's bind yaw of the model as the client sees it (90 for ValveBiped ragdolls,
+	-- which face +X): smhImport subtracts it from the object's root body yaw to get the turn
+	-- the object was given, so a take lands on a rotated ragdoll as it does on a straight one
+	if rag and basePhysAng and basePhysAng[0] then
+		out.Entities[1].BindRootYaw = basePhysAng[0].y
+	end
 	file.Write("smh/" .. smhName .. ".txt", util.TableToJSON(out))
 
 	local SA = SPeditor.Component("saeditor").SA
 	SPeditor.Component("saeditor"):NetStart("SMH")
 	net.WriteUInt(1, 2)
 	SPeditor.WriteTable({ op = SA.NextOp(), file = smhName, ent = model, uid = SA.UID(ent),
-		start = start, fps = math.floor(1 / bvh.frameTime + 0.5), world = false })
+		start = start, fps = gmfmFPS, world = false, bvh = true })
 	net.SendToServer()
 	return smhName, used, #bvh.frames
 end
@@ -780,8 +1239,6 @@ function UI.OpenBVH()
 	f:Center()
 	f:SetPos(math.max(8, f:GetX() + 80), math.max(8, f:GetY() + 60))
 	f:MakePopup()
-	-- a normal window: resized by its edges / the grip, not by a double-click
-	f:SetSizable(true)
 	if f.GetTitleLabel and IsValid(f:GetTitleLabel()) then f:GetTitleLabel():SetFont("SPeditor.Bold") end
 	local experimental = vgui.Create("DLabel", f)
 	experimental:Dock(TOP)
@@ -862,8 +1319,6 @@ function UI.OpenBVHMap(path, ent, start)
 	f:SetSize(760, 580)
 	f:Center()
 	f:MakePopup()
-	-- a normal window: resized by its edges / the grip, not by a double-click
-	f:SetSizable(true)
 	if f.GetTitleLabel and IsValid(f:GetTitleLabel()) then f:GetTitleLabel():SetFont("SPeditor.Bold") end
 
 	local hint = vgui.Create("DLabel", f)

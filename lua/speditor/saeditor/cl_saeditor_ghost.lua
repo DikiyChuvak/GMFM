@@ -12,9 +12,9 @@ local SA  = COMP.SA
 local C   = SPeditor.Client
 
 local cvGhosts = CreateClientConVar("gmfm_ghosts", "0", true, false, "SAeditor: show the pose at the keys around the playhead", 0, 1)
+local cvAlpha = CreateClientConVar("gmfm_ghost_alpha", "30", true, false, "SAeditor: opacity of ghosts, percent", 5, 100)
 
 local TINT = { { 0.35, 0.6, 1 }, { 0.4, 1, 0.45 } }     -- the key before, the key after
-local ALPHA = 0.3
 local ONE = Vector(1, 1, 1)
 
 function SA.GhostsOn() return cvGhosts:GetBool() end
@@ -200,7 +200,7 @@ local function drawGhost(slot, ent, st)
 	end
 	g:InvalidateBoneCache()
 	local tint = TINT[slot]
-	render.SetBlend(ALPHA)
+	render.SetBlend(math.Clamp(cvAlpha:GetInt(), 5, 100) / 100)
 	render.SetColorModulation(tint[1], tint[2], tint[3])
 	g:DrawModel()
 	render.SetColorModulation(1, 1, 1)

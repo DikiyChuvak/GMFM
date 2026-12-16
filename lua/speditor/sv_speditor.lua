@@ -162,6 +162,9 @@ function S.Bury(ply, ent)
 end
 
 function S.RemoveWithRecord(ply, ent)
+	-- Children attached to this object lose their parent: keep enough of the attachment for
+	-- the undo to put them back when the parent is restored.
+	if S.LoseAttached then S.LoseAttached(ent) end
 	S.Bury(ply, ent)
 	if S.RemoveExtras then S.RemoveExtras(ent) end
 	ent:Remove()
@@ -582,6 +585,7 @@ end
 function S.Detach(ent)
 	if not IsValid(ent) then return end
 	ent.SPeditor_Attach = nil
+	ent.SPeditor_AttachLost = nil
 	S.Attached[ent] = nil
 	ent:SetNW2Entity("SPeditor_Parent", NULL)
 	ent:SetNW2Int("SPeditor_ParentBone", -1)
@@ -648,7 +652,8 @@ function S.Attach(ent, parent, bone, off)
 	-- (a finger, hair); a constraint and a worn object keep the server's own offsets
 	local drawn = bone >= 0 and not mode and not wear and (not S.IsRagdoll(parent) or secondary)
 
-	ent.SPeditor_Attach = { parent = parent, phys = phys, bone = bone, wear = wear or nil, mode = mode, drawn = drawn or nil }
+	ent.SPeditor_AttachLost = nil
+	ent.SPeditor_Attach = { parent = parent, parentUID = parent.SPeditor_UID, phys = phys, bone = bone, wear = wear or nil, mode = mode, drawn = drawn or nil }
 	S.Attached[ent] = true
 	S.RefreshAttach(ent)
 	if drawn and istable(off) and isvector(off.p) and isangle(off.a) then S.SetAttachOffset(ent, off.p, off.a) end
@@ -657,6 +662,55 @@ function S.Attach(ent, parent, bone, off)
 	ent:SetNW2Int("SPeditor_ParentBone", bone)
 	ent:SetNW2Bool("SPeditor_Merge", wear and true or false)
 	return true
+end
+
+-- The parent is removed (or lost): remember the attachment by the parent's UID, detach the
+-- child visibly where it is, and put it back when that parent is restored (undo of deletion).
+function S.LoseAttach(ent)
+	if not IsValid(ent) then return end
+	local a = ent.SPeditor_Attach
+	if not a then return end
+	local uid = a.parentUID or (IsValid(a.parent) and a.parent.SPeditor_UID) or nil
+	local lost
+	if uid then
+		lost = {
+			parentUID = uid,
+			code = a.wear and S.WEAR or S.AttachCode(a.bone, a.mode),
+			lpos = a.lpos and Vector(a.lpos) or nil,
+			lang = a.lang and Angle(a.lang) or nil,
+			woff = a.woff and Vector(a.woff) or nil,
+		}
+	end
+	S.Detach(ent)
+	ent.SPeditor_AttachLost = lost
+end
+
+function S.LoseAttached(parent)
+	if not IsValid(parent) then return end
+	local list = {}
+	for ent in pairs(S.Attached) do
+		local a = IsValid(ent) and ent.SPeditor_Attach
+		if a and a.parent == parent then list[#list + 1] = ent end
+	end
+	for _, ent in ipairs(list) do S.LoseAttach(ent) end
+end
+
+function S.ReattachLost(ply, parent)
+	if not IsValid(parent) or not parent.SPeditor_UID then return end
+	for _, ent in ipairs(S.List(ply) or {}) do
+		local lost = IsValid(ent) and ent.SPeditor_AttachLost
+		if lost and lost.parentUID == parent.SPeditor_UID then
+			if S.Attach(ent, parent, lost.code) then
+				ent.SPeditor_AttachLost = nil
+				local a = ent.SPeditor_Attach
+				if a and lost.lpos and lost.lang then
+					a.lpos, a.lang = Vector(lost.lpos), Angle(lost.lang)
+					if lost.woff then a.woff = Vector(lost.woff) end
+					S.SendAttachOffset(ent)
+				end
+			end
+		end
+	end
 end
 
 -- (b0.2.5) Attached to a bone it is far from, an object is first put into that bone (a knife
@@ -697,8 +751,9 @@ function S.AttachFollow()
 		if IsValid(ent) and ent.SPeditor_Attach and IsValid(ent.SPeditor_Attach.parent) then
 			list[#list + 1] = ent
 		else
-			-- the parent was removed: the object stays where it was
-			if IsValid(ent) then S.Detach(ent) else S.Attached[ent] = nil end
+			-- the parent was removed: the object stays where it was, and remembers the parent
+			-- so that undo of the deletion puts it back
+			if IsValid(ent) then S.LoseAttach(ent) else S.Attached[ent] = nil end
 		end
 	end
 	-- chains: those closer to the root go first
@@ -1139,7 +1194,15 @@ end
 local function cleanMaterial(path)
 	if type(path) ~= "string" then return "" end
 	path = string.lower(string.Trim((string.gsub(path, "\\", "/"))))
-	path = string.gsub(path, "%.vmt$", "")
+	path = string.gsub(path, "^materials/", "")
+	if string.EndsWith(path, ".vtf") then
+		-- a raw texture path means its material when a .vmt with the same name exists
+		local base = string.sub(path, 1, -5)
+		if base == "" or not file.Exists("materials/" .. base .. ".vmt", "GAME") then return "" end
+		path = base
+	else
+		path = string.gsub(path, "%.vmt$", "")
+	end
 	if path == "" or #path > 160 or string.find(path, "..", 1, true) or string.find(path, "[^%w_%-/%.]") then return "" end
 	if not game.SinglePlayer() and path ~= SPeditor.WhiteMaterial and not isOverrideMaterial(path) then return "" end
 	return path
