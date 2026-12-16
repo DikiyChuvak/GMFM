@@ -277,35 +277,82 @@ local function buildTimeline(page)
 	local bar = vgui.Create("DPanel", page)
 	bar:Dock(TOP)
 	-- a theme may want a taller transport bar (GM:FM UI: SFM's big play buttons)
-	bar:SetTall(UI.S(UI.Theme and UI.Theme.transportH or 28))
+	local function rowH() return UI.S(UI.Theme and UI.Theme.transportH or 28) end
+	bar:SetTall(rowH())
 	bar.Paint = function(_, w, h)
 		surface.SetDrawColor(COL.HEADER)
 		surface.DrawRect(0, 0, w, h)
 	end
 
+	-- Responsive toolbar: items wrap into extra rows when the window is too narrow for one
+	-- (a monitor or an aspect ratio where the old single row cut the right-hand buttons off)
+	local items = {}
+	local function addItem(p, o)
+		p:Dock(NODOCK)
+		items[#items + 1] = { p = p, w = o.w or p:GetWide(), mt = o.mt or 0, mb = o.mb or 0,
+			ml = o.ml or 0, mr = o.mr or 0, dyn = o.dyn }
+		return p
+	end
+	local function doBarLayout()
+		if not IsValid(bar) then return end
+		local w = bar:GetWide()
+		if w <= 1 then return end
+		local rh = rowH()
+		local x, y, rows = 0, 0, 1
+		for _, it in ipairs(items) do
+			local p = it.p
+			if IsValid(p) then
+				local iw = it.dyn and p:GetWide() or it.w
+				local total = it.ml + iw + it.mr
+				if x > 0 and x + total > w then
+					y = y + rh
+					x = 0
+					rows = rows + 1
+				end
+				p:SetPos(x + it.ml, y + it.mt)
+				local ih = math.max(rh - it.mt - it.mb, 1)
+				if it.dyn then
+					if p:GetTall() ~= ih then p:SetTall(ih) end
+				else
+					p:SetSize(iw, ih)
+				end
+				x = x + total
+			end
+		end
+		local h = rows * rh
+		if math.abs(bar:GetTall() - h) > 0.5 then
+			bar:SetTall(h)
+			if IsValid(page) then page:InvalidateLayout() end
+		end
+	end
+	local barSig
+	bar.Think = function(s)
+		local sig = tostring(s:GetWide()) .. ":" .. tostring(rowH())
+		for _, it in ipairs(items) do
+			if it.dyn and IsValid(it.p) then sig = sig .. "," .. tostring(it.p:GetWide()) end
+		end
+		if sig ~= barSig then
+			barSig = sig
+			doBarLayout()
+		end
+	end
+
 	local function sep()
 		local s = vgui.Create("DPanel", bar)
-		s:Dock(LEFT)
-		s:DockMargin(6, 6, 4, 6)
-		s:SetWide(UI.S(1))
 		s.Paint = function(_, _, h) surface.SetDrawColor(COL.BORDER) surface.DrawRect(0, 0, 1, h) end
+		return addItem(s, { w = UI.S(1), mt = 6, mb = 6, ml = 6, mr = 4 })
 	end
 	local function label(text, wide)
 		local l = vgui.Create("DLabel", bar)
-		l:Dock(LEFT)
-		l:DockMargin(6, 0, 2, 0)
 		l:SetFont("SPeditor.Small")
 		l:SetTextColor(COL.DIM)
 		l:SetText(text)
 		surface.SetFont("SPeditor.Small")
-		l:SetWide(wide or (select(1, surface.GetTextSize(text)) + UI.S(2)))
-		return l
+		local lw = wide or (select(1, surface.GetTextSize(text)) + UI.S(2))
+		return addItem(l, { w = lw, ml = 4, mr = 2 })
 	end
 	local function entry(wide, get, set)
 		local e = vgui.Create("DTextEntry", bar)
-		e:Dock(LEFT)
-		e:DockMargin(2, 4, 2, 4)
-		e:SetWide(wide)
 		e:SetFont("SPeditor.Small")
 		e:SetNumeric(true)
 		e.OnEnter = function(s)
@@ -321,7 +368,11 @@ local function buildTimeline(page)
 				s:SetText(text)
 			end
 		end
-		return e
+		return addItem(e, { w = wide, mt = 4, mb = 4, ml = 2, mr = 2 })
+	end
+	local function iconBtn(icon, tip, fn, isOn)
+		local b = UI.IconButton(bar, icon, tip, fn, isOn)
+		return addItem(b, { w = UI.S(24), mt = 3, mb = 3, ml = 2, dyn = true })
 	end
 	local function selectedUIDs()
 		local set, n = {}, 0
@@ -336,17 +387,17 @@ local function buildTimeline(page)
 
 	for _, m in ipairs({ { "clip", "icon16/film.png", "sa_tl_clip" }, { "motion", "icon16/time_go.png", "sa_tl_motion" },
 			{ "graph", "icon16/chart_curve.png", "sa_tl_graph" } }) do
-		local b = UI.IconButton(bar, m[2], L(m[3]), function() SA.SetTimelineMode(m[1]) end, function() return SA.TimelineMode() == m[1] end)
+		local b = iconBtn(m[2], L(m[3]), function() SA.SetTimelineMode(m[1]) end, function() return SA.TimelineMode() == m[1] end)
 		b.SPThemeKey = "mode_" .. m[1]
 	end
 	sep()
-	UI.GuideButton(bar, "sa_keys")
-	UI.IconButton(bar, "icon16/control_start_blue.png", L("sa_first"), function() SA.Seek(0) end)
-	UI.IconButton(bar, "icon16/control_rewind_blue.png", L("sa_prev_key"), function()
+	addItem(UI.GuideButton(bar, "sa_keys"), { w = UI.S(24), mt = 3, mb = 3, ml = 2, dyn = true })
+	iconBtn("icon16/control_start_blue.png", L("sa_first"), function() SA.Seek(0) end)
+	iconBtn("icon16/control_rewind_blue.png", L("sa_prev_key"), function()
 		local f = SA.NeighbourKey(-1, selectedUIDs())
 		if f then SA.Seek(f) end
 	end)
-	local play = UI.IconButton(bar, "icon16/control_play_blue.png", L("sa_play"), function() SA.Play() end, function() return SA.playing end)
+	local play = iconBtn("icon16/control_play_blue.png", L("sa_play"), function() SA.Play() end, function() return SA.playing end)
 	play.Think = function(s)
 		local icon = SA.playing and "icon16/control_pause_blue.png" or "icon16/control_play_blue.png"
 		if s.SPIcon ~= icon then
@@ -354,15 +405,15 @@ local function buildTimeline(page)
 			s:SetIcon(icon)
 		end
 	end
-	UI.IconButton(bar, "icon16/control_fastforward_blue.png", L("sa_next_key"), function()
+	iconBtn("icon16/control_fastforward_blue.png", L("sa_next_key"), function()
 		local f = SA.NeighbourKey(1, selectedUIDs())
 		if f then SA.Seek(f) end
 	end)
-	UI.IconButton(bar, "icon16/control_end_blue.png", L("sa_last"), function() SA.Seek(SA.frames) end)
+	iconBtn("icon16/control_end_blue.png", L("sa_last"), function() SA.Seek(SA.frames) end)
 	-- SFM's play modes: once → loop → bounce (to the end and back)
 	local MODES = { once = { "icon16/arrow_right.png", "play_once", "loop" }, loop = { "icon16/arrow_refresh.png", "play_loop", "bounce" },
 		bounce = { "icon16/arrow_rotate_anticlockwise.png", "play_bounce", "once" } }
-	local mode = UI.IconButton(bar, MODES.loop[1], L("sa_loop"), function() SA.SetPlayMode(MODES[SA.PlayMode()][3]) end,
+	local mode = iconBtn(MODES.loop[1], L("sa_loop"), function() SA.SetPlayMode(MODES[SA.PlayMode()][3]) end,
 		function() return SA.PlayMode() ~= "once" end)
 	mode.Think = function(s)
 		local m = SA.PlayMode()
@@ -374,7 +425,7 @@ local function buildTimeline(page)
 		end
 	end
 	-- bookmarks (b0.2, SFM): a click marks the playhead's frame, a right click lists them
-	local mark = UI.IconButton(bar, "icon16/flag_blue.png", L("sa_mark_tip"), function()
+	local mark = iconBtn("icon16/flag_blue.png", L("sa_mark_tip"), function()
 		local f = round(SA.frame)
 		if SA.MarkAt(f) then SA.RemoveMark(f) else SA.AddMark(f) end
 	end, function() return SA.MarkAt(round(SA.frame)) ~= nil end)
@@ -394,9 +445,6 @@ local function buildTimeline(page)
 	end
 	label(L("sa_fps"))
 	local fps = UI.StyleCombo(vgui.Create("DComboBox", bar))
-	fps:Dock(LEFT)
-	fps:DockMargin(2, 4, 2, 4)
-	fps:SetWide(UI.S(52))
 	for _, v in ipairs(SA.FPS_LIST) do fps:AddChoice(tostring(v), v) end
 	fps.OnSelect = function(_, _, _, v)
 		-- the duration in seconds is kept: the number of frames is recalculated
@@ -411,16 +459,17 @@ local function buildTimeline(page)
 			s:SetText(text)
 		end
 	end
+	addItem(fps, { w = UI.S(52), mt = 4, mb = 4, ml = 2, mr = 2 })
 	label(L("sa_length"))
 	entry(46, function() return math.Round(SA.frames / SA.fps, 2) end, function(v)
 		SA.SetConfig(nil, math.max(round(math.Clamp(v, 0.1, 3600) * SA.fps), 1))
 	end)
 	sep()
 
-	UI.IconButton(bar, "icon16/key_add.png", L("sa_key"), function() SA.SetKey() end)
-	UI.IconButton(bar, "icon16/emoticon_smile.png", L("sa_face_key"), function() SA.SetFaceKey() end)
-	UI.IconButton(bar, "icon16/key_go.png", L("sa_key_all"), function() SA.SetKey(C.Objects()) end)
-	UI.IconButton(bar, "icon16/key_delete.png", L("sa_key_delete"), function()
+	iconBtn("icon16/key_add.png", L("sa_key"), function() SA.SetKey() end)
+	iconBtn("icon16/emoticon_smile.png", L("sa_face_key"), function() SA.SetFaceKey() end)
+	iconBtn("icon16/key_go.png", L("sa_key_all"), function() SA.SetKey(C.Objects()) end)
+	iconBtn("icon16/key_delete.png", L("sa_key_delete"), function()
 		local list = selList()
 		if #list > 0 then
 			SA.DeleteKeys(list)
@@ -431,30 +480,44 @@ local function buildTimeline(page)
 		local uid, f = SA.UID(C.selected), round(SA.frame)
 		if SA.HasKey(uid, f) then SA.DeleteKey(uid, f) end
 	end)
-	UI.IconButton(bar, "icon16/bullet_red.png", L("sa_autokey"), function() SA.autokey = not SA.autokey end, function() return SA.autokey end)
-	UI.IconButton(bar, "icon16/arrow_branch.png", L("sa_bone_keys"), function() SA.ToggleBoneKeys() end, function() return SA.BoneKeysOn() end)
-	UI.IconButton(bar, "icon16/user_gray.png", L("sa_ghosts"), function() SA.ToggleGhosts() end, function() return SA.GhostsOn() end)
-	UI.IconButton(bar, "icon16/time.png", L("sa_tsel_tip"), function() SA.TimeSelMenu(round(SA.frame)) end, function() return SA.timeSel ~= nil end)
+	iconBtn("icon16/bullet_red.png", L("sa_autokey"), function() SA.autokey = not SA.autokey end, function() return SA.autokey end)
+	iconBtn("icon16/arrow_branch.png", L("sa_bone_keys"), function() SA.ToggleBoneKeys() end, function() return SA.BoneKeysOn() end)
+	local ghostBtn = iconBtn("icon16/user_gray.png", L("sa_ghosts_tip"), function() SA.ToggleGhosts() end, function() return SA.GhostsOn() end)
+	ghostBtn.DoRightClick = function()
+		local m = UI.Menu()
+		local slider = vgui.Create("DNumSlider")
+		slider:SetText(L("sa_ghost_alpha"))
+		slider:SetMin(5)
+		slider:SetMax(100)
+		slider:SetDecimals(0)
+		slider:SetValue(GetConVar("gmfm_ghost_alpha"):GetInt())
+		slider:SetSize(UI.S(270), UI.S(36))
+		if IsValid(slider.Label) then slider.Label:SetFont("SPeditor.Small") end
+		slider.OnValueChanged = function(_, v)
+			RunConsoleCommand("gmfm_ghost_alpha", tostring(math.floor(v + 0.5)))
+		end
+		m:AddPanel(slider)
+		m:Open()
+	end
+	iconBtn("icon16/time.png", L("sa_tsel_tip"), function() SA.TimeSelMenu(round(SA.frame)) end, function() return SA.timeSel ~= nil end)
 	sep()
-	UI.IconButton(bar, "icon16/user_go.png", L("sa_easy"), function() SA.EasyMenu() end)
-	UI.IconButton(bar, "icon16/film_add.png", L("sa_import"), function() SA.OpenImport(C.selected) end)
-	UI.IconButton(bar, "icon16/sound_add.png", L("sa_snd_add"), function() SA.OpenSounds() end)
-	UI.IconButton(bar, "icon16/film_save.png", L("sa_render"), function() SA.OpenRender() end)
+	iconBtn("icon16/user_go.png", L("sa_easy"), function() SA.EasyMenu() end)
+	iconBtn("icon16/film_add.png", L("sa_import"), function() SA.OpenImport(C.selected) end)
+	iconBtn("icon16/sound_add.png", L("sa_snd_add"), function() SA.OpenSounds() end)
+	iconBtn("icon16/film_save.png", L("sa_render"), function() SA.OpenRender() end)
 	-- the player (through the cameras; the camera is picked in the player) and walking around
-	UI.IconButton(bar, "icon16/television.png", L("sa_show_player_tip"), function() SA.StartShow() end)
-	UI.IconButton(bar, "icon16/eye.png", L("sa_show_eyes_tip"), function() SA.StartShow("eyes") end)
-	UI.IconButton(bar, "icon16/webcam.png", L("sa_rec_title"), function() SA.OpenRecord() end)
-	UI.IconButton(bar, "icon16/heart.png", L("sa_proc_title"), function() SA.OpenProc(C.selected) end)
-	UI.IconButton(bar, "icon16/arrow_switch.png", L("sa_smh_title"), function() SA.OpenSMH() end)
+	iconBtn("icon16/television.png", L("sa_show_player_tip"), function() SA.StartShow() end)
+	iconBtn("icon16/eye.png", L("sa_show_eyes_tip"), function() SA.StartShow("eyes") end)
+	iconBtn("icon16/webcam.png", L("sa_rec_title"), function() SA.OpenRecord() end)
+	iconBtn("icon16/heart.png", L("sa_proc_title"), function() SA.OpenProc(C.selected) end)
+	iconBtn("icon16/arrow_switch.png", L("sa_smh_title"), function() SA.OpenSMH() end)
 	-- "0": back to frame 0 with the whole animation in view (the timeline is endless, a0.9)
 	local home = vgui.Create("DButton", bar)
 	home:SetText("0")
-	home:Dock(LEFT)
-	home:DockMargin(2, 3, 2, 3)
-	home:SetWide(UI.S(22))
 	UI.StyleButton(home, nil, 3)
 	home:SetTooltip(L("sa_tl_home"))
 	home.DoClick = function() if SA.TimelineHome then SA.TimelineHome() end end
+	addItem(home, { w = UI.S(22), mt = 3, mb = 3, ml = 2, mr = 2 })
 
 	-----------------------------------------------------------------
 	-- Tracks
@@ -1815,8 +1878,8 @@ local function buildTimeline(page)
 	-- the shot of the film at frame f: its first frame and the first frame after it
 	local function shotAt(f)
 		local s0, s1 = 0, SA.frames
-		for i, c in ipairs(SA.cuts) do
-			if c.f <= f and i > 1 then s0 = c.f end
+		for _, c in ipairs(SA.cuts) do
+			if c.f <= f then s0 = c.f end
 			if c.f > f then s1 = c.f break end
 		end
 		return s0, s1
@@ -1829,9 +1892,11 @@ local function buildTimeline(page)
 		m:AddOption(string.format(L("sa_film_head"), s0, s1, (s1 - s0) / fps)):SetEnabled(false)
 		-- a split needs a camera for the new shot: the one of this shot, else the first of the scene
 		local cam = SA.CameraAt(ph) or SA.SceneCameras()[1]
+		local cutHere = false
+		for _, c in ipairs(SA.cuts) do if c.f == ph then cutHere = true break end end
 		local split = m:AddOption(L("sa_film_split"), function() SA.AddCut(ph, cam) end)
 		split:SetIcon("icon16/cut.png")
-		split:SetEnabled(IsValid(cam) and ph > 0 and ph < SA.frames)
+		split:SetEnabled(IsValid(cam) and ph > 0 and ph < SA.frames and not cutHere)
 		m:AddOption(L("sa_film_delete"), function() SA.CutTime(s0, s1 - s0) end):SetIcon("icon16/cut_red.png")
 		if ph > s0 and ph < s1 then
 			m:AddOption(L("sa_film_trim_in"), function() SA.CutTime(s0, ph - s0) end):SetIcon("icon16/control_start.png")

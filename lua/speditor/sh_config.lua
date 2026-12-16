@@ -3,12 +3,13 @@
 SPeditor = SPeditor or {}
 SPeditor.Name     = "GM:FM"
 SPeditor.FullName = "Garry's Mod Filmmaker"
-SPeditor.Version = "r1.2.2"
+SPeditor.Version = "r1.2.3"
 SPeditor.VersionBase = "r1.2"   -- the release the patch builds on: About lists its news under the patch's
-SPeditor.VersionPrev = "r1.2.1"   -- the patch before this one
+SPeditor.VersionPrev = "r1.2.2"   -- the patch before this one
 -- every update since b0.1, newest first: version, release date, prefix of its news in the
 -- language files (About → What's new, b0.2.4)
 SPeditor.History = {
+	{ "r1.2.3", "2026-12-16", "about_r123_" },
 	{ "r1.2.2", "", "about_r122_" },
 	{ "r1.2.1", "", "about_r121_" },
 	{ "r1.2", "", "about_r12_" },

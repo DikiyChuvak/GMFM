@@ -45,6 +45,15 @@ local function copyCuts(list)
 	return out
 end
 
+-- A cut at frame 0 is the initial camera: before the first cut its camera is used anyway
+-- (SA.CutIndexAt), so the first cut is anchored at 0. Otherwise a split before the first
+-- cut would leave the shot boundary at the old first cut instead of the playhead.
+local function normalizeCuts(list)
+	table.sort(list, function(a, b) return a.f < b.f end)
+	if list[1] and list[1].f > 0 then list[1].f = 0 end
+	return list
+end
+
 local function send(list)
 	COMP:NetStart("Cuts")
 	SPeditor.WriteTable(list)
@@ -52,7 +61,7 @@ local function send(list)
 end
 
 local function commit(list)
-	table.sort(list, function(a, b) return a.f < b.f end)
+	normalizeCuts(list)
 	local before, after = copyCuts(SA.cuts), copyCuts(list)
 	SA.cuts = copyCuts(list)
 	send(after)

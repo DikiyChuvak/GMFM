@@ -33,6 +33,16 @@ local function withMeta(ent, d)
 		-- (b0.2.6) a bone the client draws (a model's bone, a finger): the offset from it, six numbers
 		if a.drawn and a.lpos then d.attachOff = { a.lpos.x, a.lpos.y, a.lpos.z, a.lang.p, a.lang.y, a.lang.r } end
 	end
+	-- a child whose parent was deleted: remember the lost attachment for undo/restore
+	local lost = ent.SPeditor_AttachLost
+	if not (a and IsValid(a.parent)) and lost then
+		d.attachLost = {
+			parentUID = lost.parentUID, code = lost.code,
+			lpos = lost.lpos and { lost.lpos.x, lost.lpos.y, lost.lpos.z } or nil,
+			lang = lost.lang and { lost.lang.p, lost.lang.y, lost.lang.r } or nil,
+			woff = lost.woff and { lost.woff.x, lost.woff.y, lost.woff.z } or nil,
+		}
+	end
 	-- look-at (a0.7): UID of the target and the bone name
 	local aim = ent.SPeditor_Aim
 	if aim and IsValid(aim.target) then
@@ -219,6 +229,24 @@ function S.RestoreItem(ply, it)
 		if ikTarget and isstring(it.ikBone) then
 			local bone = ent:LookupBone(it.ikBone) or -1
 			if bone >= 0 then S.SetIKTarget(ent, bone, ikTarget) end
+		end
+		-- an object deleted after its parent was deleted: keep the lost parent link for later
+		if type(it.attachLost) == "table" and tonumber(it.attachLost.parentUID) then
+			local l = it.attachLost
+			ent.SPeditor_AttachLost = {
+				parentUID = tonumber(l.parentUID), code = l.code,
+				lpos = SPeditor.TableToVec(l.lpos), lang = SPeditor.TableToAng(l.lang),
+				woff = SPeditor.TableToVec(l.woff),
+			}
+		end
+		-- undo of deleting a parent: put its waiting children back
+		if S.ReattachLost then
+			S.ReattachLost(ply, ent)
+			local lostNow = ent.SPeditor_AttachLost
+			if lostNow then
+				local p = S.FindUID(ply, lostNow.parentUID)
+				if p then S.ReattachLost(ply, p) end
+			end
 		end
 	end
 	return ent

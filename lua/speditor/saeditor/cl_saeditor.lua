@@ -229,6 +229,7 @@ SA.ReceiveParts("Summary", function(t)
 		if tonumber(c.f) and tonumber(c.uid) then cuts[#cuts + 1] = { f = tonumber(c.f), uid = tonumber(c.uid) } end
 	end
 	table.sort(cuts, function(a, b) return a.f < b.f end)
+	if cuts[1] and cuts[1].f > 0 then cuts[1].f = 0 end
 	SA.cuts = cuts
 	-- tracks: named groups of objects under the film strip (cl_saeditor_cuts.lua)
 	local groups = {}

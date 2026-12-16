@@ -2490,6 +2490,9 @@ local function cleanCuts(list, frames)
 		end
 	end
 	table.sort(out, function(x, y) return x.f < y.f end)
+	-- the first cut is the initial camera (used from frame 0 anyway): anchor it at 0 so the
+	-- shot boundaries match what is played and what the film strip draws
+	if out[1] and out[1].f > 0 then out[1].f = 0 end
 	return out
 end
 
@@ -4498,6 +4501,13 @@ local function smhImport(ply, id, src, entName, ent, opts)
 
 	local a = anim(ply)
 	local rag = S.IsRagdoll(ent)
+	-- a BVH save says so itself (Entities[1].BVH), so loading it from the SMH list keeps the
+	-- alignment it was imported with; opts.bvh marks a fresh BVH import
+	local bvhTake = (opts.bvh or (istable(found) and found.BVH == true)) and true or false
+	-- the root body bind yaw the client saw when the take was made (see cl_bvh.lua). The
+	-- client may have no physics objects of its own, in which case the BVH writes plain
+	-- source angles and the field is absent: zero then.
+	local bvhBindRoot = bvhTake and (tonumber(istable(found) and found.BindRootYaw) or 0) or nil
 	-- a BVH import puts the object on the floor it was dropped to on the client
 	if istable(opts.moveTo) then
 		local mp = Vector(tonumber(opts.moveTo[1]) or 0, tonumber(opts.moveTo[2]) or 0,
@@ -4520,6 +4530,7 @@ local function smhImport(ply, id, src, entName, ent, opts)
 	-- bone, carried by the joint: body = jointPlace + jointTurn * (bodyAtImport - boneAtImport).
 	-- The body turn is jointTurn * bodyAtImport (a world-space turn, left-multiplied).
 	local baseBody, baseBone, baseParent, baseChild = {}, {}, {}, {}
+	local bvhQ = 0
 	if rag then
 		for i = 0, ent:GetPhysicsObjectCount() - 1 do
 			local p = ent:GetPhysicsObjectNum(i)
@@ -4531,6 +4542,29 @@ local function smhImport(ply, id, src, entName, ent, opts)
 				local pb = ent:GetBoneParent(b)
 				local pp = pb and pb >= 0 and SPeditor.PhysOfBoneUp(ent, pb) or nil
 				if pp and pp ~= i then baseParent[i] = pp end
+			end
+		end
+		-- (b0.2.8) A BVH take is made against the model's bind facing, but a ragdoll can be
+		-- turned by moving its bodies (its root body reads 90 at the bind, 135 after a 45°
+		-- turn, while the entity itself keeps yaw 0). Rebuilding the body angles from that
+		-- turned bind bent the head and eyes: the shortest-arc turn between two bind
+		-- directions does not compose with the bind turn. So work in the canonical bind and
+		-- turn the finished pose back.
+		if rag and bvhTake then
+			local _, rb = S.GetTransform(ent)
+			if rb then bvhQ = math.NormalizeAngle(rb.y - 90) end
+			local rootP = baseBody[0] and baseBody[0].p
+			if math.abs(bvhQ) > 0.001 and rootP then
+				local inv = Matrix(); inv:SetAngles(Angle(0, -bvhQ, 0))
+				for _, set in pairs({ baseBody, baseBone }) do
+					for _, b in pairs(set) do
+						local d = b.p - rootP
+						d:Rotate(Angle(0, -bvhQ, 0))
+						b.p = rootP + d
+						local m = Matrix(); m:SetAngles(b.a)
+						b.a = (inv * m):GetAngles()
+					end
+				end
 			end
 		end
 		-- the child body that carries the bone of a body (the elbow for an upper arm, the
@@ -4560,8 +4594,16 @@ local function smhImport(ply, id, src, entName, ent, opts)
 			local fp, fa = vec(first.Pos), ang(first.Ang)
 			if fp and fa then
 				local rp, ra = S.GetTransform(ent)
+				-- (b0.2.8) A ragdoll's GetTransform is its root body, whose bind angle is not
+				-- the model's facing (a male_07 pelvis reads yaw 90 while the model faces +X).
+				-- Aligning a BVH take to that angle turned the whole imported pose 90° — the
+				-- face and eyes looked sideways. A BVH take is placed in the canonical bind
+				-- (its own corner is turned back after the pose is built): align to the bind
+				-- the client saw, not to this ragdoll's turned root body.
+				local yawBase = ra.y
+				if rag and bvhTake then yawBase = bvhBindRoot end
 				pivot = fp
-				shiftYaw = math.NormalizeAngle(ra.y - fa.y)
+				shiftYaw = math.NormalizeAngle(yawBase - fa.y)
 				-- the root body, not the root bone, keeps the object's own place
 				local off = vector_origin
 				local c0 = baseChild[0]
@@ -4680,6 +4722,13 @@ local function smhImport(ply, id, src, entName, ent, opts)
 					else
 						st.phys[pi] = base.phys and base.phys[pi]
 					end
+				end
+				-- the canonical pose is turned back as a whole: the body offsets stay local to
+				-- the root body, so turning its angle turns every body with it
+				if bvhQ ~= 0 then
+					local m = Matrix(); m:SetAngles(Angle(0, bvhQ, 0))
+					local bm = Matrix(); bm:SetAngles(st.ang)
+					st.ang = (m * bm):GetAngles()
 				end
 			end
 		elseif not rag then
@@ -4842,7 +4891,7 @@ COMP:NetReceive("SMH", function(ply)
 		if not IsValid(ent) then return end
 		local err, n = smhImport(ply, math.floor(tonumber(t.op) or 0), src, tostring(t.ent or ""), ent,
 			{ start = tonumber(t.start) or 0, fps = tonumber(t.fps) or 0, world = t.world and true or false,
-				moveTo = istable(t.moveTo) and t.moveTo or nil })
+				moveTo = istable(t.moveTo) and t.moveTo or nil, bvh = t.bvh and true or false })
 		S.Notice(ply, err or ("#sa_smh_imported|" .. n), err and 1 or 2)
 	elseif action == 2 then
 		fileName = SPeditor.SafeName(fileName)

@@ -173,9 +173,32 @@ function UI.OpenObjectProps(ent)
 		return look.material or ""
 	end
 
+	local function cleanMaterialInput(text)
+		local path = string.Trim(text or "")
+		path = string.gsub(path, "\\", "/")
+		path = string.gsub(path, "^[Mm][Aa][Tt][Ee][Rr][Ii][Aa][Ll][Ss]/", "")
+		local lower = string.lower(path)
+		if string.EndsWith(lower, ".vtf") then
+			-- as SFM's Replacement Materials: a raw texture path stands for its material
+			local base = string.sub(path, 1, -5)
+			if file.Exists("materials/" .. string.lower(base) .. ".vmt", "GAME")
+				or file.Exists("materials/" .. base .. ".vmt", "GAME") then
+				return base
+			end
+			return nil, base
+		end
+		path = string.gsub(path, "%.[Vv][Mm][Tt]$", "")
+		return path
+	end
+
 	local function setMaterial(path)
 		if not IsValid(ent) then return end
-		path = string.Trim(path or "")
+		local clean, vtf = cleanMaterialInput(path)
+		if clean == nil then
+			SPeditor.Notify(string.format(L("props_mat_vtf_bad"), vtf or ""), 1)
+			return
+		end
+		path = clean
 		if slot < 0 then
 			-- "restore textures" for the whole model also removes the replacements of single slots
 			C.EditLook(ent, { material = path, submats = (path == "") and {} or nil }, true)

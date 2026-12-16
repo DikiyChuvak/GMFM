@@ -15,9 +15,53 @@ credited) — message me on Steam first so I can look at what you have changed. 
 Chinese translation is by [fugui9527121](https://github.com/fugui9527121) — thank you!*
 
 This repository is the **full source code** of GM:FM — the addon, its gamemode, shaders and
-tools. Release **r1.2.2** is the current version; **r1.2.1** is the previous one, and both are
+tools. Release **r1.2.3** is the current version; **r1.2.2** is the previous one, and both are
 described below. How to use the editor is explained inside the game: **Help → How to use**
 (illustrated guides with live demonstrations).
+
+## Changes and fixes (r1.2.3)
+
+Release r1.2.3 collects the fixes made after r1.2.2.
+
+**Attached objects and undo**
+
+- A child attached to an object that is then deleted comes back attached at the same place on its
+  parent when the deletion is undone with Ctrl+Z, even if the child was deleted too.
+
+**Ghosts**
+
+- Ghosts have an opacity setting: right-click the ghost button on the timeline for the slider
+  (`gmfm_ghost_alpha`, 5–100%). The chosen opacity is kept between sessions.
+
+**BVH**
+
+- BVH on a ragdoll no longer turns the whole pose 90° to the side: the character faces where the
+  take faces, and the head and eyes look forward. BVH import is still experimental.
+- The BVH importer accepts RGB MoCap exports (generic/Blender SMPL-52 and 3ds Max Biped) and
+  checks them strictly; on a foreign skeleton it keeps the existing manual bone map.
+
+**Timeline and shots**
+
+- The timeline toolbar wraps its buttons into a second row on narrow windows, so the shot, key
+  and render buttons stay visible on smaller monitors and unusual aspect ratios.
+- Split the shot at the playhead now cuts at the playhead instead of at the old first cut, and
+  the first camera cut is anchored at frame 0 so shots, trimming and deleting match playback.
+
+**Move gizmo**
+
+- Move mode has the orange outer ring again: drag it to slide the object freely in the screen
+  plane, as in SFM (the white centre ball still works the same way).
+
+**Materials**
+
+- Replacing a material in Object properties accepts a raw `.vtf` path (with or without the
+  `materials/` prefix): it uses the material (`.vmt`) with the same name next to it, as SFM's
+  Replacement Materials do. A texture without a `.vmt` there is refused with a message.
+
+**Video**
+
+- A rendered AVI is named `<name>.avi.dat` because the game does not let the editor write
+  `.avi` directly. VLC plays it as it is; remove `.dat` from the name for other players.
 
 ## Changes and fixes (r1.2.2)
 

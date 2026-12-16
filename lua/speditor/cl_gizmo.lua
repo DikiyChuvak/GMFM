@@ -24,6 +24,7 @@ local COL_MANIP   = Color(210, 210, 210)
 local COL_SEL     = Color(255, 220, 60)
 local COL_LOCK    = Color(255, 140, 40)
 local COL_VIEWRING = Color(235, 235, 235)
+local COL_SCREENRING = Color(255, 150, 40)   -- Move: the orange ring slides in the screen plane
 local COL_BALL     = Color(255, 255, 255, 60)
 
 C.gizmo = C.gizmo or {}
@@ -257,6 +258,24 @@ local function hitTest(tgt)
 				if v1 then
 					local d = segDist(x0, y0, x1, y1, mx, my)
 					if d < HIT_TOL and (not bestD or d < bestD) then best, bestD = i, d end
+				end
+			end
+			-- the orange screen-plane ring (move only): drag it to slide the object freely as
+			-- seen on the screen, as the orange ring of SFM
+			if not best and mode == "move" then
+				local _, vang = C.GetView()
+				local fwd = vang:Forward()
+				local u, v = makeBasis(fwd)
+				local ringR = size * 0.85 * VIEW_RING
+				local prevx, prevy, prevv = nil, nil, false
+				for s = 0, 48 do
+					local a = (s / 48) * math.pi * 2
+					local px, py, pv = C.ProjectToViewport(tgt.pos + (u * math.cos(a) + v * math.sin(a)) * ringR)
+					if pv and prevv then
+						local d = segDist(prevx, prevy, px, py, mx, my)
+						if d < HIT_TOL and (not bestD or d < bestD) then best, bestD = 8, d end
+					end
+					prevx, prevy, prevv = px, py, pv
 				end
 			end
 			-- the plane squares (move only): the cursor inside the projected square
@@ -630,8 +649,8 @@ end
 local function startDrag(tgt, hit)
 	local ro, rd = C.MouseRay()
 	local turnFree = hit.mode == "rotate" and hit.index >= 4       -- the trackball or the view ring
-	local free = (hit.index == 4) and not turnFree
-	local plane = (hit.index > 4 and not turnFree) and hit.index - 4 or nil
+	local free = (hit.index == 4 or hit.index == 8) and not turnFree
+	local plane = (hit.index > 4 and hit.index < 8 and not turnFree) and hit.index - 4 or nil
 	local axis = (not free and not plane and not turnFree) and gizmoAxes(tgt)[hit.index] or nil
 	if turnFree and hit.index == 5 then axis = select(2, C.GetView()):Forward() end
 	local d = {
@@ -1264,6 +1283,17 @@ local function drawGizmo(tgt)
 	local w    = size * 0.025 * C.GetGizmoWidth() / math.sqrt(C.GetGizmoSize())
 	local mode = effMode(tgt)
 	local hv   = g.drag and { mode = g.drag.mode, index = g.drag.axisIndex } or g.hover
+	local R = size * 0.85
+	local function ring(axis, r, col, width)
+		local u, v = makeBasis(axis)
+		local prev
+		for s = 0, 48 do
+			local a = (s / 48) * math.pi * 2
+			local p = tgt.pos + (u * math.cos(a) + v * math.sin(a)) * r
+			if prev then render.DrawBeam(prev, p, width, 0, 1, col) end
+			prev = p
+		end
+	end
 	render.SetColorMaterialIgnoreZ()
 	if mode == "move" or mode == "scale" then
 		local half = Vector(w * 2, w * 2, w * 2)
@@ -1291,19 +1321,12 @@ local function drawGizmo(tgt)
 				render.DrawLine(p1, p2, c, false) render.DrawLine(p2, p3, c, false)
 				render.DrawLine(p3, p4, c, false) render.DrawLine(p4, p1, c, false)
 			end
+			-- the orange screen-plane ring of Move
+			local fwd = select(2, C.GetView()):Forward()
+			local hot = hv and hv.mode == "move" and hv.index == 8
+			ring(fwd, R * VIEW_RING, hot and HOVER_COLOR or COL_SCREENRING, hot and w * 2 or w)
 		end
 	else
-		local R = size * 0.85
-		local function ring(axis, r, col, width)
-			local u, v = makeBasis(axis)
-			local prev
-			for s = 0, 48 do
-				local a = (s / 48) * math.pi * 2
-				local p = tgt.pos + (u * math.cos(a) + v * math.sin(a)) * r
-				if prev then render.DrawBeam(prev, p, width, 0, 1, col) end
-				prev = p
-			end
-		end
 		for i = 1, 3 do
 			local hot = hv and hv.mode == "rotate" and hv.index == i
 			ring(axes[i], R, hot and HOVER_COLOR or AXIS_COLORS[i], hot and w * 2 or w)
