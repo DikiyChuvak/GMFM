@@ -1,7 +1,4 @@
 -- GM:FM — Simplified Chinese (简体中文)
--- Translation by fugui9527121 (github.com/fugui9527121), made for SPeditor a0.5 and sent in
--- GitHub issue #2 of DikiyChuvak/GMFM. Thank you!
--- The strings added to the editor after a0.5 were translated for b0.2.3 in the same words.
 -- A language pack like any other (sh_lang.lua, SPeditor.AddLanguage): a key missing here is
 -- shown in English.
 
@@ -10,7 +7,7 @@ local font = "Microsoft YaHei"
 if system.IsLinux() then font = "Noto Sans CJK SC" elseif system.IsOSX() then font = "PingFang SC" end
 
 SPeditor.AddLanguage({
-	code = "zh", name = "简体中文", author = "fugui9527121", version = "b0.2.3",
+	code = "zh", name = "简体中文", version = "b0.2.3",
 	font = font, forceFont = true,
 	strings = {
 		about_close = "关闭",
@@ -2183,7 +2180,7 @@ SPeditor.AddLanguage({
 		about_u1 = "材质的修改现在会打关键帧：整个模型和每个槽位的材质、槽位颜色以及拉伸（长、宽、高）会像皮肤一样在关键帧处切换或变化——以前一次修改会显示在整个时间轴上。",
 		about_u2 = "吸附：拖动操纵器时按住 Ctrl，移动以 8 单位、旋转以 15°、缩放以 0.1 为步长（视图 → 吸附 可设置步长，按键可在 界面设置 → 按键 中更改）。重置旋转：编辑菜单和对象菜单 → 实用工具。",
 		about_u3 = "环境 → 地图声音：关闭地图自身的循环声音（风声、鸟鸣、机械声）以获得干净的音轨，随场景保存。对象属性 → 面部 → 表情幅度：Face Poser 的 flex scale，作用于所有面部滑块（TF2 模型的搞怪表情）。",
-		about_u4 = "简体中文——由 fugui9527121 翻译，谢谢！帮助 → 界面语言。",
+		about_u4 = "可在 帮助 → 界面语言 中选择简体中文。",
 		about_u5 = "已修复：开启“场景物理”录制下一段实况时，上一段实况的演员会像软塌塌的布娃娃一样倒下；菜单栏的菜单在视口中点击时不会关闭。",
 		about_w1 = "保存外观：材质预设以名称保存模型、其槽位的材质和颜色，并可应用到任何对象（在动画集编辑器中右键，或 对象属性 → 材质）；服装保存角色身上穿戴的物品，并立即给另一个角色穿上（右键角色 → 服装）。",
 		about_w2 = "打碎：箱子、木桶、西瓜会在当前帧像在游戏中被打碎一样散开——碎片出现在原处并在物理录制中落下（右键 → 实用工具）。",

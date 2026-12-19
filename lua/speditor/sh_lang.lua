@@ -929,7 +929,7 @@ SPeditor.Lang = {
 		about_u1 = "Material changes are keyed now: the material of the whole model and of each slot, the colours of the slots and the stretching (length, width, height) switch or move at keys, like the skin — before, one change showed over the whole timeline.",
 		about_u2 = "Snapping: hold Ctrl while dragging the gizmo and the move goes in steps of 8 units, the turn in 15°, the scale in 0.1 (View → Snapping sets the steps, the key can be changed in Interface settings → Keys). Reset rotation: Edit menu and the object menu → Utilities.",
 		about_u3 = "Environment → Sound of the map: mute the map's own looping sounds (wind, birds, machinery) for a clean sound track, saved with the scene. Object properties → Face → Expression scale: the Face Poser's flex scale for every face slider (goofy faces of TF2 models).",
-		about_u4 = "Simplified Chinese (简体中文) — the translation by fugui9527121, thank you! Help → Interface language.",
+		about_u4 = "Simplified Chinese (简体中文) is available — Help → Interface language.",
 		about_u5 = "Fixed: the actor of a gameplay take falling as a limp ragdoll when another take was recorded with Physics of the scene on; a menu of the menu bar that did not close on a click in the viewport.",
 		-- b0.2.4
 		about_w1 = "Saved looks: Material presets keep the materials of a model, of its slots and their colours under a name and put them on any object (right click in the Animation Set Editor, or Object properties → Material); Outfits keep what a character wears and dress another one in it at once (right click on the character → Outfits).",
@@ -1987,7 +1987,7 @@ SPeditor.Lang = {
 		about_u1 = "Изменения материала теперь в ключах: материал всей модели и каждого слота, цвета слотов и растяжение (длина, ширина, высота) переключаются или плавно меняются на ключах, как скин, — раньше одно изменение было видно на всём таймлайне.",
 		about_u2 = "Привязка: держите Ctrl, перетаскивая гизмо, — сдвиг идёт шагами по 8 единиц, поворот по 15°, масштаб по 0,1 (шаги — «Вид» → «Привязка», клавиша меняется в настройках интерфейса → «Клавиши»). «Сбросить поворот»: меню «Правка» и меню объекта → «Утилиты».",
 		about_u3 = "«Окружение» → «Звук карты»: выключить зацикленные звуки самой карты (ветер, птицы, механизмы) ради чистой звуковой дорожки, сохраняется со сценой. Свойства объекта → «Лицо» → «Масштаб выражений»: flex scale из Face Poser для всех ползунков лица (смешные лица моделей TF2).",
-		about_u4 = "Упрощённый китайский (简体中文) — перевод fugui9527121, спасибо! «Справка» → «Язык интерфейса».",
+		about_u4 = "Доступен упрощённый китайский (简体中文) — «Справка» → «Язык интерфейса».",
 		about_u5 = "Исправлено: актёр записи игры падал обмякшим рэгдоллом, когда записывался следующий дубль с включённой «Физикой сцены»; меню из полосы меню не закрывалось кликом во вьюпорте.",
 		-- b0.2.4
 		about_w1 = "Сохранённый вид: пресеты материалов хранят под именем материалы модели, её слотов и их цвета и накладывают их на любой объект (правый клик в редакторе набора анимации или «Свойства объекта» → «Материал»); наряды хранят то, что надето на персонаже, и сразу одевают в это другого (правый клик по персонажу → «Наряды»).",
