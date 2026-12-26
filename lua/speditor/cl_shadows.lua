@@ -108,7 +108,8 @@ local function rescan()
 	local list = {}
 	local limit = Sh.GetDistance()
 	for _, e in ipairs(ents.FindByClass("speditor_light")) do
-		if IsValid(e) and e:GetLightEnabled() and e:GetLightShadows() and e:GetLightBrightness() > 0 then
+		-- during a map load a light may still lack its data tables for a tick
+		if IsValid(e) and e.GetLightEnabled and e:GetLightEnabled() and e:GetLightShadows() and e:GetLightBrightness() > 0 then
 			local d = e:GetPos():DistToSqr(origin)
 			-- (b0.2.5) the set does not jump while the camera moves: a light that has shadows keeps
 			-- them until another one is clearly nearer, and the selected light comes first
@@ -148,8 +149,14 @@ SPeditor.Hook("Think", "SPeditor.ShadowScan", function()
 	rescan()
 end)
 
+local safeMode = false
+-- Safe render: no shadow maps while a heavy render runs (the queued shadow geometry can
+-- overflow the engine's vertex buffer on maps with very heavy models: AllocVertices failed).
+function Sh.SetSafe(on) safeMode = on and true or false end
+function Sh.Safe() return safeMode end
+
 function Sh.WantsShadows(ent)
-	return allowed[ent] == true
+	return not safeMode and allowed[ent] == true
 end
 
 -- How many lights actually cast shadows now (for the interface)

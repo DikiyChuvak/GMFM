@@ -234,7 +234,7 @@ local function endNav()
 	gui.EnableScreenClicker(true)
 	if m then input.SetCursorPos(m.sx, m.sy) end
 	-- a short RMB click without movement is not flight but the menu of the object under the cursor
-	if m and m.name == "fly" and not m.secondary and RealTime() - m.t0 < 0.3 and m.moved < 6 and not C.exporting then
+	if m and m.name == "fly" and m.button == MOUSE_RIGHT and not m.secondary and RealTime() - m.t0 < 0.3 and m.moved < 6 and not C.exporting then
 		timer.Simple(0.03, function()
 			if not C.active or C.camMode or not C.MouseInViewport() then return end
 			local ent = C.PickEntity()
@@ -285,20 +285,23 @@ SPeditor.Hook("Think", "SPeditor.CameraUpdate", function()
 	-- reach the game (on Windows it stays "down"), and the flight went on with the mouse of
 	-- every editor window switched off — nothing could be clicked. The navigation ends here,
 	-- and a new one starts only after the buttons are seen released.
+	local flyBind = C.Keys.Get("fly_hold")
+	local flyHeld = (flyBind and flyBind.key and C.Keys.IsDown(flyBind.key)) and true or false
 	if not system.HasFocus() then
 		if m then endNav() m = nil end
 		C.navWaitUp = true
 	elseif C.navWaitUp and not input.IsMouseDown(MOUSE_LEFT) and not input.IsMouseDown(MOUSE_MIDDLE)
-		and not input.IsMouseDown(MOUSE_RIGHT) then
+		and not input.IsMouseDown(MOUSE_RIGHT) and not flyHeld then
 		C.navWaitUp = nil
 	end
 	-- navigation inside the Primary Viewport, or (b0.2.6-misc.1) the Secondary one
 	local navTarget
 	if not m and not C.exporting and not C.navWaitUp then
+		local altMod = input.IsKeyDown(KEY_LALT) or input.IsKeyDown(KEY_RALT)
 		if C.MouseInViewport() then
 			navTarget = cam
-		elseif C.MouseInSecondary() and (input.IsMouseDown(MOUSE_RIGHT) or input.IsMouseDown(MOUSE_MIDDLE)
-			or ((input.IsKeyDown(KEY_LALT) or input.IsKeyDown(KEY_RALT)) and input.IsMouseDown(MOUSE_LEFT))) then
+		elseif C.MouseInSecondary() and (flyHeld or input.IsMouseDown(MOUSE_MIDDLE)
+			or (altMod and input.IsMouseDown(MOUSE_LEFT))) then
 			navTarget = secondaryState()
 		end
 	end
@@ -307,18 +310,18 @@ SPeditor.Hook("Think", "SPeditor.CameraUpdate", function()
 		local lmb = input.IsMouseDown(MOUSE_LEFT)
 		local mmb = input.IsMouseDown(MOUSE_MIDDLE)
 		local rmb = input.IsMouseDown(MOUSE_RIGHT)
-		if alt then
+		if alt and (lmb or mmb or rmb) then
 			if lmb and not C.gizmo.drag then beginNav("orbit", MOUSE_LEFT, navTarget)
 			elseif mmb then beginNav("pan", MOUSE_MIDDLE, navTarget)
 			elseif rmb then beginNav("dolly", MOUSE_RIGHT, navTarget) end
-		elseif rmb then
-			beginNav("fly", MOUSE_RIGHT, navTarget)
+		elseif flyHeld then
+			beginNav("fly", flyBind.key, navTarget)
 		elseif mmb then
 			beginNav("pan", MOUSE_MIDDLE, navTarget)
 		end
 		m = C.camMode
 	end
-	if m and not input.IsMouseDown(m.button) then
+	if m and not C.Keys.IsDown(m.button) then
 		endNav()
 		m = nil
 	end

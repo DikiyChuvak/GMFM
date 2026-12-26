@@ -279,6 +279,12 @@ function UI.BuildASE(body)
 		m:AddOption(L("spawn_point"), function() UI.SpawnLight(0) end):SetIcon("icon16/lightbulb_off.png")
 		UI.LightKindMenu(m)
 		m:AddOption(L("eff_add"), function() UI.ToggleEffects() end):SetIcon("icon16/lightning_add.png")
+		-- the decals have a window of their own (cl_decals.lua)
+		if SPeditor.Decals and SPeditor.Decals.ToggleWindow then
+			m:AddOption(L("dec_create"), function() SPeditor.Decals.ToggleWindow() end):SetIcon("icon16/paintcan.png")
+		end
+		-- curves and arrays along them (cl_curves.lua)
+		if SPeditor.Curves and SPeditor.Curves.AddMenu then SPeditor.Curves.AddMenu(m) end
 		m:AddSpacer()
 		m:AddOption(L("rig_make"), function() C.SpawnLightRig(C.selected) end):SetIcon("icon16/lightbulb_add.png")
 		SPeditor.Components.RunMenu("create", m)
@@ -315,6 +321,15 @@ function UI.BuildASE(body)
 			end):SetChecked(GetConVar("gmfm_ase_merged"):GetBool())
 		end
 		m:AddSpacer()
+		-- GMod's Poser tool panels or the SFM sliders in the control column
+		local GP = SPeditor.GModPosers
+		if GP then
+			m:AddOption(L("gp_mode"), function()
+				GP.SetEnabled(not GP.Enabled())
+				timer.Simple(0.05, function() if rebuildControls then rebuildControls() end end)
+			end):SetChecked(GP.Enabled())
+			m:AddSpacer()
+		end
 		m:AddOption(L("expand_all"), function() UI.ExpandTree(true) end)
 		m:AddOption(L("collapse_all"), function() UI.ExpandTree(false) end)
 		m:Open()
@@ -422,8 +437,12 @@ function UI.BuildASE(body)
 	split.Think = function(s)
 		if sized or s:GetWide() < 50 then return end
 		sized = true
-		-- the skeleton is deeper than the groups: its column is wider
-		s:SetLeftWidth(math.floor(s:GetWide() * (UI.AseTreeMode() == "skeleton" and 0.6 or 0.48)))
+		-- the skeleton is deeper than the groups: its column is wider; GMod's tool panels
+		-- want a wider control column than the sliders
+		local GP = SPeditor.GModPosers
+		local gp = GP and GP.Enabled()
+		local share = UI.AseTreeMode() == "skeleton" and (gp and 0.5 or 0.6) or (gp and 0.36 or 0.48)
+		s:SetLeftWidth(math.floor(s:GetWide() * share))
 		right:SetTopHeight(math.floor(math.max(right:GetTall(), 300) * 0.34))
 	end
 
@@ -535,6 +554,13 @@ function UI.BuildASE(body)
 			return
 		end
 
+		-- an effect of its own kind (invisibility, a change of material, a decal) has
+		-- presets of its own (cl_effects.lua: SPeditor.FxKinds)
+		local kind = C.IsEffect(ent) and SPeditor.FxKinds and SPeditor.FxKinds[ent:GetFxSource()]
+		if kind and kind.Presets then
+			kind.Presets(ent, presetHeader, presetRow)
+			return
+		end
 		if C.IsEffect(ent) then
 			-- the moment of the effect: how long after its start it is shown
 			presetHeader(L("eff_moments"))
@@ -720,6 +746,9 @@ function UI.BuildASE(body)
 		local F = SPeditor.Fingers
 		local hand = F.Hands(ent)[side]
 		if not hand then return end
+		-- GMod's own Finger Poser panel (cl_gmodposers.lua)
+		local GP = SPeditor.GModPosers
+		if GP and GP.Enabled() then GP.FingerPanel(controls, ent, side) return end
 		ctrlHeader(L("fp_hand_" .. side), side == "R" and COL.RED or COL.GREEN)
 		local fp = vgui.Create("SPeditorFingerPoser", controls)
 		fp:Dock(TOP)
@@ -1120,6 +1149,12 @@ function UI.BuildASE(body)
 	end
 
 	local function effectControls(ent)
+		-- an effect of its own kind has controls of its own (cl_effects.lua: SPeditor.FxKinds)
+		local kind = SPeditor.FxKinds and SPeditor.FxKinds[ent:GetFxSource()]
+		if kind and kind.Controls then
+			kind.Controls(controls, ent, ctrl)
+			return
+		end
 		local live = SPeditor.Effects.IsLive(ent)
 		local kind = L("eff_src_" .. ent:GetFxSource())
 		local nameRow = UI.LinkRow(controls, "", COL.ORANGE, nil, function() UI.ToggleEffects() end)
@@ -1145,6 +1180,20 @@ function UI.BuildASE(body)
 		field("time", L("eff_time"), 0, 10, 2)
 		if live then field("scale", L("eff_scale"), 0.05, 10, 2) end
 		field("length", L("eff_length"), 0, 2000, 0)
+		-- the points of the effect: dragged in the viewport, or put with a click (cl_fxpoints.lua)
+		local FXP = SPeditor.FxPoints
+		if FXP then
+			UI.LinkRow(controls, L("fxp_pick1"), COL.TEXT, nil, function() FXP.PickPoint(ent, 1) end)
+			UI.LinkRow(controls, L("fxp_pick2"), COL.TEXT, nil, function() FXP.PickPoint(ent, 2) end)
+			local help = vgui.Create("DLabel", controls)
+			help:Dock(TOP)
+			help:DockMargin(6, 2, 6, 4)
+			help:SetFont("SPeditor.Small")
+			help:SetTextColor(COL.DIM)
+			help:SetWrap(true)
+			help:SetAutoStretchVertical(true)
+			help:SetText(L("fxp_help"))
+		end
 		UI.LinkRow(controls, L("eff_play"), COL.TEXT, nil, function() SPeditor.Effects.Preview(ent) end)
 		UI.LinkRow(controls, L("eff_play_anim"), COL.TEXT, nil, function()
 			local SA = SPeditor.Component("saeditor").SA
@@ -1207,11 +1256,23 @@ function UI.BuildASE(body)
 			return
 		end
 
+		-- GMod's own Poser tools instead of the sliders (cl_gmodposers.lua)
+		local GP = SPeditor.GModPosers
+		local gmodTools = GP and GP.Enabled()
 		if (scope == "all" or scope == "eyes") and hasEyes(ent) then
-			if scope == "all" then ctrlHeader(L("grp_eyes")) end
-			eyeControls(ent)
+			-- GMod's Eye Poser needs the model's "eyes" attachment; without it the old eye
+			-- sliders still work (a ragdoll aims its eyes without an attachment)
+			local eyeAtt = ent.LookupAttachment and ent:LookupAttachment("eyes") or 0
+			if gmodTools and eyeAtt > 0 then
+				GP.EyePanel(controls, ent)
+			else
+				if scope == "all" then ctrlHeader(L("grp_eyes")) end
+				eyeControls(ent)
+			end
 		end
-		if scope == "all" or scope == "face" or faceGroup then
+		if gmodTools and (scope == "all" or scope == "face" or faceGroup) then
+			GP.FacePanel(controls, ent, faceGroup)
+		elseif scope == "all" or scope == "face" or faceGroup then
 			local groups = flexGroupsOf(ent)
 			if (ent:GetFlexNum() or 0) > 96 then
 				local note = vgui.Create("DLabel", controls)
@@ -1230,7 +1291,11 @@ function UI.BuildASE(body)
 				end
 			end
 		end
+		-- the Finger Poser for the whole model too: the hand is chosen in its panel (a selected
+		-- hand bone shows the panel of its hand above)
+		if gmodTools and scope == "all" and not cur.hand then GP.FingerPanel(controls, ent) end
 		if scope == "all" or boneGroup then
+			if gmodTools then GP.InflatorPanel(controls, ent) end
 			local groups = boneGroupsOf(ent)
 			for _, g in ipairs(GROUP_ORDER) do
 				if groups[g] and (not boneGroup or boneGroup == g) then
@@ -1611,6 +1676,12 @@ function UI.BuildASE(body)
 				end
 			end
 			node.DoClick = function()
+				-- a tool waiting for an object (the object of an array, of an invisibility…)
+				-- takes the one clicked in the list instead of selecting it
+				if C.placeTool and C.placeTool.takeObject then
+					C.placeTool.takeObject(ent)
+					return
+				end
 				-- Shift / Ctrl + click: add to / remove from the selection
 				if C.Keys.ClickAny(C.MULTI_CLICK) then
 					C.ToggleMulti(ent)
@@ -1621,6 +1692,38 @@ function UI.BuildASE(body)
 			node.DoRightClick = function()
 				setScope(ent, "all")
 				objectMenu(obj)
+			end
+
+			-- a curve has its own icon, and its points inside it (cl_curves.lua)
+			-- an effect of its own kind shows its own icon (a decal, a change of material, an
+			-- invisibility: cl_effects.lua, SPeditor.FxKinds)
+			local kind = C.IsEffect(ent) and SPeditor.FxKinds and SPeditor.FxKinds[ent:GetFxSource()]
+			if kind and kind.icon then node:SetIcon(kind.icon) end
+			local CV = SPeditor.Curves
+			if CV and CV.IsCurve(ent) then
+				node:SetIcon("icon16/chart_curve.png")
+				for _, pt in ipairs(CV.Points(ent)) do
+					local child = node:AddNode(CV.BaseName(pt), "icon16/bullet_orange.png")
+					UI.NodeColor(child, COL.TEXT)
+					nodesByEnt[pt] = child
+					if IsValid(child.Label) then
+						local cpaint = child.Label.Paint
+						child.Label.Paint = function(s, w, h)
+							if C.selected ~= pt then return cpaint(s, w, h) end
+							local c = selectionColor()
+							surface.SetDrawColor(c.r, c.g, c.b, 255)
+							surface.DrawRect(0, 0, w, h)
+							surface.SetDrawColor(255, 255, 255, 170)
+							surface.DrawRect(0, 0, 2, h)
+						end
+					end
+					child.DoClick = function() setScope(pt, "all") end
+					child.DoRightClick = function() setScope(pt, "all") end
+					if pt == cur.ent then
+						node:SetExpanded(true)
+						tree:SetSelectedItem(child)
+					end
+				end
 			end
 
 			local mode = UI.AseTreeMode()
@@ -1646,7 +1749,9 @@ function UI.BuildASE(body)
 			end
 		end
 		for _, obj in ipairs(C.BuildEntityList()) do
-			if IsValid(obj.ent) and (q == "" or string.find(string.lower(obj.name), q, 1, true)) then
+			-- a curve is one object in the list: its points are taken in the viewport (cl_curves.lua)
+			local isPoint = C.IsEffect(obj.ent) and obj.ent:GetFxSource() == "curvept"
+			if IsValid(obj.ent) and not isPoint and (q == "" or string.find(string.lower(obj.name), q, 1, true)) then
 				local ok, err = pcall(addObject, obj)
 				if not ok then ErrorNoHalt("[GM:FM] tree: " .. tostring(obj.name) .. ": " .. tostring(err) .. "\n") end
 			end

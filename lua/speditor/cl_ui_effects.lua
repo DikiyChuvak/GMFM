@@ -30,13 +30,22 @@ local cvAutoPlay = CreateClientConVar("gmfm_fx_autoplay", "1", true, false,
 	"GM:FM: a new effect in a scene with animation plays from the playhead to the end", 0, 1)
 
 function UI.SpawnEffect(item)
+	-- an effect of its own kind is made by its file: an invisibility or a change of
+	-- material goes on the selected object, a decal is put with clicks (SPeditor.FxKinds)
+	local kind = SPeditor.FxKinds and SPeditor.FxKinds[item.src]
+	if kind and kind.Spawn then return kind.Spawn(item.name, item) end
 	if cvAutoPlay:GetBool() then C.fxAutoPlayUntil = RealTime() + 5 end
 	C.SendEffectSpawn(describe(item))
 end
 
 function UI.ReplaceEffect(ent, item)
 	if not C.IsEffect(ent) then return end
-	C.SendEffectEdit(ent, { src = item.src, name = item.name, file = item.file or "" }, true)
+	-- an effect of its own kind replaces itself (one invisibility for another keeps its
+	-- colour, a decal takes a variant of the new one: SPeditor.FxKinds)
+	local kind = SPeditor.FxKinds and SPeditor.FxKinds[item.src]
+	if kind and kind.Replace then return kind.Replace(ent, item) end
+	local file = item.file or ""
+	C.SendEffectEdit(ent, { src = item.src, name = item.name, file = file }, true)
 end
 
 function UI.ToggleEffects()
@@ -56,7 +65,7 @@ local function itemsOfFile(f)
 	local names, part = Fx.Systems(f.path)
 	for _, name in ipairs(names) do
 		out[#out + 1] = { src = "pcf", name = name, file = f.path, title = name,
-			where = (f.addon and (f.addon .. " / ") or "") .. f.name .. (part[name] and ("  ·  " .. L("effb_part")) or "") }
+			where = ((f.addon or f.game) and ((f.addon or f.game) .. " / ") or "") .. f.name .. (part[name] and ("  ·  " .. L("effb_part")) or "") }
 	end
 	return out
 end
@@ -166,6 +175,12 @@ function UI.BuildEffects()
 		for _, it in ipairs(itemsOfList("tool", Fx.ToolList(), L("effb_tool"))) do everything[#everything + 1] = it end
 		for _, it in ipairs(itemsOfList("lua", Fx.EngineList(), L("effb_engine"))) do everything[#everything + 1] = it end
 		for _, it in ipairs(itemsOfList("lua", Fx.LuaList(), L("effb_lua"))) do everything[#everything + 1] = it end
+		for _, src in ipairs(SPeditor.FxKindOrder or {}) do
+			local kind = SPeditor.FxKinds[src]
+			if kind and kind.List then
+				for _, it in ipairs(itemsOfList(src, kind.List(), L(kind.folder))) do everything[#everything + 1] = it end
+			end
+		end
 		return everything
 	end
 
@@ -184,9 +199,9 @@ function UI.BuildEffects()
 		show(out)
 	end
 
-	local function choose(items, live)
+	local function choose(items, live, hintKey)
 		current = { items = items, live = live }
-		hint:SetText(L(live and "effb_hint_live" or "effb_hint_pcf"))
+		hint:SetText(L(hintKey or (live and "effb_hint_live" or "effb_hint_pcf")))
 		if (search:GetValue() or "") ~= "" then search:SetValue("") end
 		refresh()
 	end
@@ -270,7 +285,7 @@ function UI.BuildEffects()
 
 	local nAddon = 0
 	for _, f in ipairs(files) do
-		if not f.stock then nAddon = nAddon + 1 end
+		if not f.stock and not f.game then nAddon = nAddon + 1 end
 	end
 	if nAddon > 0 then
 		local addons = tree:AddNode(string.format("%s (%d)", L("effb_pcf_addons"), nAddon), "icon16/folder_brick.png")
@@ -303,7 +318,7 @@ function UI.BuildEffects()
 			end
 		end
 		for _, f in ipairs(files) do
-			if not f.stock and not f.addon then
+			if not f.stock and not f.addon and not f.game then
 				local n = addons:AddNode(f.name, "icon16/page_white_lightning.png")
 				UI.NodeColor(n, COL.TEXT)
 				n.DoClick = function() choose(itemsOfFile(f), false) end
@@ -311,7 +326,56 @@ function UI.BuildEffects()
 		end
 		addons.DoClick = function()
 			addons:SetExpanded(true)
-			choose(allOf(false), false)
+			local out = {}
+			for _, f in ipairs(files) do
+				if not f.stock and not f.game then
+					for _, it in ipairs(itemsOfFile(f)) do out[#out + 1] = it end
+				end
+			end
+			choose(out, false)
+		end
+	end
+
+	-- the particles of other mounted games, a folder per game
+	local byGame, gameOrder = {}, {}
+	for _, f in ipairs(files) do
+		if f.game then
+			if not byGame[f.game] then
+				byGame[f.game] = {}
+				gameOrder[#gameOrder + 1] = f.game
+			end
+			table.insert(byGame[f.game], f)
+		end
+	end
+	if #gameOrder > 0 then
+		table.sort(gameOrder)
+		local games = tree:AddNode(L("effb_pcf_games"), "icon16/folder_brick.png")
+		UI.NodeColor(games, COL.ORANGE)
+		for _, title in ipairs(gameOrder) do
+			local gn = games:AddNode(string.format("%s (%d)", title, #byGame[title]), "icon16/controller.png")
+			UI.NodeColor(gn, COL.TEXT)
+			for _, f in ipairs(byGame[title]) do
+				local n = gn:AddNode(f.name, "icon16/page_white_lightning.png")
+				UI.NodeColor(n, COL.TEXT)
+				n.DoClick = function() choose(itemsOfFile(f), false) end
+			end
+			gn.DoClick = function()
+				local out = {}
+				for _, f in ipairs(byGame[title]) do
+					for _, it in ipairs(itemsOfFile(f)) do out[#out + 1] = it end
+				end
+				choose(out, false)
+			end
+		end
+		games.DoClick = function()
+			games:SetExpanded(true)
+			local out = {}
+			for _, title in ipairs(gameOrder) do
+				for _, f in ipairs(byGame[title]) do
+					for _, it in ipairs(itemsOfFile(f)) do out[#out + 1] = it end
+				end
+			end
+			choose(out, false)
 		end
 	end
 
@@ -323,6 +387,15 @@ function UI.BuildEffects()
 	listNode(L("effb_tool"), "icon16/wand.png", "tool", Fx.ToolList)
 	listNode(L("effb_engine"), "icon16/cog.png", "lua", Fx.EngineList)
 	listNode(L("effb_lua"), "icon16/script.png", "lua", Fx.LuaList)
+	-- the effects of their own kind: a spy's invisibility, a change of material, decals
+	for _, src in ipairs(SPeditor.FxKindOrder or {}) do
+		local kind = SPeditor.FxKinds[src]
+		if kind and kind.List then
+			local n = tree:AddNode(L(kind.folder), kind.icon or "icon16/star.png")
+			UI.NodeColor(n, COL.ORANGE)
+			n.DoClick = function() choose(itemsOfList(src, kind.List(), L(kind.folder)), true, kind.hint) end
+		end
+	end
 
 	choose(allOf(true), false)
 end

@@ -77,6 +77,9 @@ function C.BuildEntityList()
 		elseif C.IsEffect(e) then
 			kind, base = "effect", e:GetFxName()
 			if base == "" then base = SPeditor.L("obj_name_effect") end
+			-- an effect of its own kind names itself (cl_effects.lua: SPeditor.FxKinds)
+			local k = SPeditor.FxKinds and SPeditor.FxKinds[e:GetFxSource()]
+			if k and k.BaseName then base = k.BaseName(e) end
 		else
 			kind = C.IsRagdoll(e) and "ragdoll" or "prop"
 			base = string.StripExtension(string.GetFileFromFilename(e:GetModel() or "prop") or "prop")

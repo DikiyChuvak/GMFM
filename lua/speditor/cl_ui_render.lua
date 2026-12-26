@@ -72,6 +72,7 @@ local RENDER_RESET = {
 	"gmfm_dof", "gmfm_dof_aperture", "gmfm_dof_samples",
 	"gmfm_render_aa", "gmfm_render_aa_samples", "gmfm_softlight_samples",
 	"gmfm_ssao", "gmfm_ssao_mode", "gmfm_ssao_radius", "gmfm_ssao_strength", "gmfm_ssao_bias", "gmfm_ssao_passes",
+	"gmfm_render_safe_light",
 	"gmfm_render_format", "gmfm_render_quality", "gmfm_render_progressive",
 	"gmfm_poster_samples", "gmfm_poster_autosave", "gmfm_render_elements",
 	"gmfm_render_mblur", "gmfm_render_shutter", "gmfm_render_fps",
@@ -191,7 +192,7 @@ SPeditor.Hook("PostRender", "SPeditor.RenderPreview", function()
 		if own then dof = { aperture = own.aperture, samples = math.min(own.samples, PREVIEW_SAMPLES), focus = own.focus } end
 		return dof
 	end
-	if R.EngineFor(GetConVar("gmfm_render_fullbright"):GetBool()) then
+	if R.EngineFor(GetConVar("gmfm_render_fullbright"):GetBool()) and not (R.NeedsSafeRender and R.NeedsSafeRender()) then
 		-- "engine frame": the engine shoots the scene in the next game frame, here we take the finished one
 		R.FinishEngineFrame()
 		local E = R.Engine
@@ -270,10 +271,15 @@ SPeditor.Hook("PostRender", "SPeditor.RenderPreview", function()
 			pv.fastNext = now + fastStep
 		end
 
-		-- as in export: the gizmo and helper graphics are hidden for the render
+		-- as in export: the gizmo and helper graphics are hidden for the render; a heavy scene
+		-- uses safe render for the preview too
+		local safe = R.NeedsSafeRender and R.NeedsSafeRender() or false
+		if safe then opts.safe = true end
 		local prevHide, prevExp = C.hideUI, C.exporting
 		C.hideUI, C.exporting = true, true
+		if safe and R.SetSafeRender then R.SetSafeRender(true) end
 		local ok, rt = pcall(R.RenderBase, wide, pw, ph, opts)
+		if safe and R.SetSafeRender then R.SetSafeRender(false) end
 		C.hideUI, C.exporting = prevHide, prevExp
 		pv.base = ok and rt or nil
 		if not ok then ErrorNoHalt("[GM:FM] render preview: " .. tostring(rt) .. "\n") end
@@ -1243,6 +1249,19 @@ function UI.OpenRenderDialog(cam)
 	UI.Slider(body, L("render_ssao_passes"), 1, 64, 0, GetConVar("gmfm_ssao_passes"):GetInt(), function(v)
 		RunConsoleCommand("gmfm_ssao_passes", tostring(math.Round(v)))
 	end):SetTooltip(L("render_ssao_passes_tip"))
+
+	-- Safe render on heavy maps / models (cl_render.lua): Off / Auto / Always
+	if SPeditor.Render.SafeLightMode then
+		local rsafe = row(body, L("render_safe_light"))
+		rsafe:SetTooltip(L("render_safe_light_tip"))
+		local safeBox = vgui.Create("DComboBox", rsafe)
+		safeBox:Dock(FILL)
+		styleCombo(safeBox)
+		safeBox:SetSortItems(false)
+		local curSafe = SPeditor.Render.SafeLightMode()
+		for i = 0, 2 do safeBox:AddChoice(L("render_safe_" .. i), i, curSafe == i) end
+		safeBox.OnSelect = function(_, _, _, data) RunConsoleCommand("gmfm_render_safe_light", tostring(data)) end
+	end
 
 	-- Engine frame: shaders of addons and the Workshop (cl_render.lua, cl_shaders.lua)
 	local R = SPeditor.Render

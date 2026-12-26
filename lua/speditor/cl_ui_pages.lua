@@ -91,6 +91,24 @@ function UI.BuildScenePage(host)
 		Derma_Query(string.format(L("load_confirm"), name), "GM:FM",
 			L("load"), function() C.SceneLoad(name) end, L("cancel"), function() end)
 	end
+	-- the right click on a scene: load it, add it to the current one (cl_scenemerge.lua), delete it
+	scList.OnRowRightClick = function(_, _, line)
+		local name = line:GetColumnText(1)
+		local m = SPeditor.UI.Menu()
+		m:AddOption(L("load"), function()
+			Derma_Query(string.format(L("load_confirm"), name), "GM:FM",
+				L("load"), function() C.SceneLoad(name) end, L("cancel"), function() end)
+		end):SetIcon("icon16/folder_go.png")
+		if C.AskSceneMerge then
+			m:AddOption(L("merge_scene"), function() C.AskSceneMerge(name) end):SetIcon("icon16/folder_add.png")
+		end
+		m:AddSpacer()
+		m:AddOption(L("delete"), function()
+			Derma_Query(string.format(L("delete_confirm"), name), "GM:FM",
+				L("delete"), function() C.SceneDelete(name) end, L("cancel"), function() end)
+		end):SetIcon("icon16/folder_delete.png")
+		m:Open()
+	end
 	SPeditor.Hook("SPeditor_SceneList", "SPeditor.ScenePage", refreshScenes)
 	refreshScenes()
 	C.SceneRequestList()
@@ -104,6 +122,13 @@ function UI.BuildScenePage(host)
 		Derma_Query(string.format(L("load_confirm"), name), "GM:FM",
 			L("load"), function() C.SceneLoad(name) end, L("cancel"), function() end)
 	end)
+	-- add the selected scene to the current one (cl_scenemerge.lua)
+	if C.AskSceneMerge then
+		rowButton(brow, L("merge_scene"), "icon16/folder_add.png", function()
+			if not selectedScene then SPeditor.Notify(L("select_scene_first"), 0) return end
+			C.AskSceneMerge(selectedScene)
+		end):SetTooltip(L("merge_scene_tip"))
+	end
 	rowButton(brow, L("delete"), "icon16/folder_delete.png", function()
 		if not selectedScene then SPeditor.Notify(L("select_scene_first"), 0) return end
 		local name = selectedScene

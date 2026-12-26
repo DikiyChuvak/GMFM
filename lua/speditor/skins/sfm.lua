@@ -103,7 +103,9 @@ local function frame(name, border, x, y, w, h, col)
 		local m = mat(name)
 		if m then
 			local t = m:GetTexture("$basetexture")
-			f = GWEN.CreateTextureBorder(0, 0, t:Width(), t:Height(), border, border, border, border, m)
+			if t then
+				f = GWEN.CreateTextureBorder(0, 0, t:Width(), t:Height(), border, border, border, border, m)
+			end
 		end
 		frames[name] = f or false
 	end

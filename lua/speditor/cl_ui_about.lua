@@ -79,6 +79,22 @@ local SA = function() return SPeditor.Component("saeditor").SA end
 local function page(id) return function() if not Dock.ShowPage(id) then SPeditor.Notify("#about_link_closed", 0) end end end
 local function topMenu(key) return function() UI.OpenTopMenu(key) end end
 UI.NewsLinks = {
+	-- r1.3: GMod Poser tools, new scene effects and tools
+	about_r13_2 = { guides = { "gmod_posers", "sa_face" }, open = { { "win_ase", page("ase") } } },
+	about_r13_3 = { guides = { "fxpoints" }, open = { { "win_effects", function() UI.ToggleEffects() end } } },
+	about_r13_4 = { guides = { "cloak" }, open = { { "win_effects", function() UI.ToggleEffects() end } } },
+	about_r13_5 = { guides = { "matfx" }, open = { { "win_effects", function() UI.ToggleEffects() end } } },
+	about_r13_6 = { guides = { "decals" }, open = { { "dec_create", function() if SPeditor.Decals then SPeditor.Decals.ToggleWindow() end end } } },
+	about_r13_7 = { guides = { "curves" }, open = {} },
+	about_r13_8 = { guides = { "scene_merge" }, open = { { "win_scene", page("scene") } } },
+	about_r13_9 = { guides = { "gmod_posers", "fxpoints", "cloak", "matfx", "decals", "curves", "scene_merge" }, open = {} },
+	about_r13_10 = { guides = { "save_game" }, open = {} },
+	about_r13_11 = { guides = { "safe_render" }, open = { { "render_title", function() UI.OpenRenderDialog() end } } },
+	about_r13_12 = { guides = { "sa_rec" }, open = {} },
+	about_r13_13 = { guides = { "camera" }, open = {} },
+	about_r13_14 = { guides = { "sa_import" }, open = {} },
+	about_r13_15 = { guides = { "gmod_posers", "sa_face" }, open = {} },
+	about_r13_16 = { guides = { "posing" }, open = {} },
 	-- r1.1: demos gone, PAC3 leak, materials from other tools, BVH bones, FAQ
 	about_r11_1 = {},
 	about_r11_2 = { guides = { "pac3" }, open = { { "win_ase", page("ase") } } },

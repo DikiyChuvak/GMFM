@@ -61,6 +61,14 @@ if CLIENT then
 		local C = SPeditor and SPeditor.Client
 		if not C or not C.active or C.hideUI or C.vpPass == "secondary" or C.vpPass == "export" then return end
 
+		-- an effect of its own kind may draw its own marker (a point of a curve: cl_curves.lua)
+		local kind = SPeditor.FxKinds and SPeditor.FxKinds[self:GetFxSource()]
+		if kind and kind.DrawMarker then
+			local restore = SPeditor.Render.HelperLighting()
+			kind.DrawMarker(self)
+			restore()
+			return
+		end
 		local restore = SPeditor.Render.HelperLighting()
 		local pos, ang = SPeditor.LivePos(self)
 		local Fx = SPeditor.Effects

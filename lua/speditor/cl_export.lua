@@ -72,6 +72,10 @@ function SPeditor.Export.Render(opts)
 	-- (b0.2.6) without a camera in the scene the picture is shot through the work camera
 	if not SPeditor.Export.SceneCamera(opts.camera) and not opts.silent then SPeditor.Notify("#sa_rnd_workcam", 0) end
 	local fmt = opts.format or GetConVar("gmfm_render_format"):GetString()
+	local R = SPeditor.Render
+	local safe = (R and R.NeedsSafeRender and R.NeedsSafeRender()) and true or false
+	local engineMode = R.EngineFor(GetConVar("gmfm_render_fullbright"):GetBool())
+	if safe then engineMode = false end
 	SPeditor.Export.pending = {
 		camera     = opts.camera,
 		fullbright = GetConVar("gmfm_render_fullbright"):GetBool(),
@@ -86,7 +90,8 @@ function SPeditor.Export.Render(opts)
 		camdof     = opts.camdof and true or nil,
 		aperture   = math.Clamp(GetConVar("gmfm_dof_aperture"):GetFloat(), 0.05, 20),
 		samples    = math.Clamp(GetConVar("gmfm_dof_samples"):GetInt(), 2, 128),
-		engine     = SPeditor.Render.EngineFor(GetConVar("gmfm_render_fullbright"):GetBool()),
+		engine     = engineMode,
+		safe       = safe,
 		single     = opts.single and true or false,
 		format     = (fmt == "jpeg") and "jpeg" or "png",
 		-- a Steam screenshot: the picture is kept as PNG, then shown and shot by the engine
@@ -284,6 +289,7 @@ SPeditor.Hook("PostRender", "SPeditor.Export", function()
 	else
 		SPeditor.Export.pending = nil
 		local opts = { fullbright = job.fullbright, ss = job.ss, sampleScale = job.sampleScale,
+			safe = job.safe,
 			-- motion blur: this moment takes its share of the frame's passes (b0.2.6, as SFM)
 			slice = job.accum and { job.accum.i, job.accum.n } or nil }
 		if job.dof then opts.dof = { aperture = job.aperture, samples = job.samples, focus = focusDistance(src) } end
@@ -298,8 +304,14 @@ SPeditor.Hook("PostRender", "SPeditor.Export", function()
 		-- cleared: while they are set, the viewports and the gizmo are not drawn
 		local prevHide, prevExp = C.hideUI, C.exporting
 		C.hideUI, C.exporting = true, true
+		if job.safe then SPeditor.Render.SetSafeRender(true) end
 		ok, rt = pcall(SPeditor.Render.RenderFinal, src, W, H, opts)
+		if job.safe then SPeditor.Render.SetSafeRender(false) end
 		C.hideUI, C.exporting = prevHide, prevExp
+		if job.safe and not job.safeNotified then
+			job.safeNotified = true
+			SPeditor.Notify(L("render_safe_note"), 0)
+		end
 	end
 	if not ok then ErrorNoHalt("[GM:FM] render: " .. tostring(rt) .. "\n") end
 

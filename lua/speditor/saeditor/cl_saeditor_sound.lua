@@ -400,6 +400,9 @@ COMP:Hook("SAeditor_Changed", function() A.Sync() end, "sound")
 
 COMP:Hook("SPeditor_StateChanged", function(on)
 	if on then return end
+	-- A gameplay take closes the editor but the animation (and its sounds) keeps playing in the
+	-- game: keep the channels loaded while a take is starting or running.
+	if SA.rec and (SA.rec.pending or SA.rec.on) then return end
 	for id in pairs(A.chans) do dropChannel(id) end
 	if IsValid(A.preview) then A.preview:Stop() end
 	if Web then
@@ -410,10 +413,11 @@ end, "sound")
 
 -- what a clip does at the playhead: nil (silent), or the place in the file, the volume, the pan
 -- and the speed
-local function clipNow(c, len, pos, ang)
+local function clipNow(c, len, pos, ang, atFrame)
+	local frame = atFrame or SA.frame
 	local rate = c.pitch / 100
-	local t = fileTime(c, SA.frame)                    -- the place inside the file
-	local df, envVol = SA.frame - c.f, 1
+	local t = fileTime(c, frame)                       -- the place inside the file
+	local df, envVol = frame - c.f, 1
 	if c.len then
 		-- a clip the game kept playing: its own length, volume and pitch along it
 		if t == nil or t >= len - c.cout - 0.01 then return nil end
@@ -436,12 +440,30 @@ end
 
 local nextWeb = 0
 COMP:Hook("Think", function()
-	if next(A.chans) == nil then return end
+	-- a gameplay take plays the scene's animation in the game: follow its frame so the sounds
+	-- inserted on the timeline are heard while recording, from the player's own ears
+	local take = SA.rec and SA.rec.on and not SA.rendering and not C.active
+	local takeFrame
+	if take then
+		local f0 = tonumber(SA.rec.f0) or 0
+		local fps = tonumber(SA.rec.fps) or 24
+		local t0 = tonumber(SA.rec.t0srv) or CurTime()
+		takeFrame = f0 + (CurTime() - t0) * fps
+		if takeFrame >= (SA.frames or 0) then take = false; takeFrame = nil end
+	end
+	if next(A.chans) == nil then
+		if take and next(SA.sounds) ~= nil then A.Sync() end
+		return
+	end
 	-- outside the editor too, while the animation is shown in the game (cl_saeditor_show.lua)
-	local playing = SA.playing and (C.active or SA.show) and not SA.rendering
-	-- heard from where the picture is seen: outside the editor — the camera of the show
+	local playing = (SA.playing and (C.active or SA.show) and not SA.rendering) or take
+	-- heard from where the picture is seen: outside the editor — the camera of the show; during a
+	-- gameplay take — the player's eyes
 	local pos, ang
-	if playing then
+	local atFrame = take and takeFrame or SA.frame
+	if take then
+		pos, ang = EyePos(), EyeAngles()
+	elseif playing then
 		if SA.show then pos, ang = EyePos(), EyeAngles() else pos, ang = C.GetView() end
 	end
 	local web, sendWeb = {}, RealTime() >= nextWeb
@@ -450,7 +472,7 @@ COMP:Hook("Think", function()
 		local ch = e and e.ch
 		if e and e.web and e.ok then
 			if playing and sendWeb then
-				local t, vol, pan, rate = clipNow(c, A.len[c.path] or 0, pos, ang)
+				local t, vol, pan, rate = clipNow(c, A.len[c.path] or 0, pos, ang, atFrame)
 				if t then
 					web[#web + 1] = { i = c.id, p = c.path, t = math.Round(t, 3), v = math.Round(vol, 3), n = math.Round(pan, 3),
 						r = math.Round(rate, 4), l = c.loop and 1 or 0, c0 = c.cin, c1 = c.cout }
@@ -458,7 +480,7 @@ COMP:Hook("Think", function()
 			end
 		elseif IsValid(ch) then
 			local t, vol, pan, rate
-			if playing then t, vol, pan, rate = clipNow(c, ch:GetLength(), pos, ang) end
+			if playing then t, vol, pan, rate = clipNow(c, ch:GetLength(), pos, ang, atFrame) end
 			if t then
 				ch:SetVolume(vol)
 				ch:SetPan(pan)

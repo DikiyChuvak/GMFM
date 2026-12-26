@@ -124,7 +124,7 @@ end)
 -- How often the Secondary Viewport draws a new picture (b0.2): every frame, when the scene
 -- changes, or once in so many seconds. Each picture is a whole render of the scene, so a
 -- second view that only shows a camera's framing need not cost one every frame.
---   0 — every frame; -1 — when something changes; N > 0 — every N seconds
+-- 0 — every frame; -1 — when something changes; N > 0 — every N seconds
 ---------------------------------------------------------------------
 local cvVp2 = CreateClientConVar("gmfm_vp2_refresh", "-1", true, false,
 	"Secondary Viewport: 0 — a new picture every frame, -1 — when the scene changes, N — every N seconds")
@@ -806,6 +806,12 @@ function UI.Open()
 		cr:AddOption(L("spawn_point"), function() UI.SpawnLight(0) end)
 		UI.LightKindMenu(cr)
 		cr:AddOption(L("eff_add"), function() UI.ToggleEffects() end)
+		-- the decals have a window of their own (cl_decals.lua)
+		if SPeditor.Decals and SPeditor.Decals.ToggleWindow then
+			cr:AddOption(L("dec_create"), function() SPeditor.Decals.ToggleWindow() end)
+		end
+		-- curves and arrays along them (cl_curves.lua)
+		if SPeditor.Curves and SPeditor.Curves.AddMenu then SPeditor.Curves.AddMenu(cr) end
 		cr:AddOption(L("rig_make"), function() C.SpawnLightRig(C.selected) end)
 		SPeditor.Components.RunMenu("create", cr)
 		m:AddSpacer()

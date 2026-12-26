@@ -5,7 +5,7 @@
   <sub>Called SPeditor until b0.1.</sub></p>
   <p>
     <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3817852435"><img alt="Steam Workshop" src="https://img.shields.io/endpoint.svg?url=https%3A%2F%2Fshieldsio-steam-workshop.jross.me%2F3817852435%2Fsubscriptions-text"></a>
-    <img alt="Version" src="https://img.shields.io/badge/version-r1.2.3-e08a2c">
+    <img alt="Version" src="https://img.shields.io/badge/version-r1.3-e08a2c">
     <img alt="License" src="https://img.shields.io/badge/license-MIT-3da639">
   </p>
 </div>
@@ -25,6 +25,8 @@ The whole source code of GM:FM is open under the MIT license. Fork it, or dig in
 - **Cameras, lights & effects** — scene cameras with lenses, depth of field, bloom, tone mapping, SSAO, camera effects, volumetric spot lights, light rigs, light masks, particles and FX clips.
 - **Render** — still pictures and animation video, progressive rendering, AlphaShot transparent PNG, colour and palette backgrounds, render elements (depth, AO, edges), motion blur, engine-frame mode for Workshop shaders and the render queue.
 - **Import & export** — scenes, poses, duplicator saves, Stop Motion Helper saves, BVH mocap motion (with bone maps for foreign skeletons), ready motions, reference video, glTF export and gameplay takes.
+- **Garry's Mod Poser tools** — Face Poser, Eye Poser, Finger Poser and Inflator from the game's own tool gun, in the Animation Set Editor beside the SFM sliders.
+- **Scene effects and tools** — spy invisibility (TF2 cloak shader), change of material, decals (including addons and mounted games), particles of other games, effect points, curves and arrays along them, and adding a saved scene to the current one.
 - **Interface & guides** — English, Russian and Simplified Chinese interface, theme support, dockable layout, and in-game **Help → How to use** guides with live demonstrations.
 
 ## Screenshots
@@ -87,7 +89,43 @@ More windows, settings and step-by-step guides are inside the editor: **Help →
 
 Lua autorefresh works for the files in `lua/`; a new file is picked up after `lua/autorun/speditor_init.lua` is touched.
 
-## What's new in r1.2.3
+## What's new in r1.3
+
+Release r1.3 adds Garry's Mod's own posing tools, new scene effects and tools, and fixes the reports made after r1.2.3.
+
+**Garry's Mod Poser tools in the Animation Set Editor**
+
+- **Face Poser** — the tool's presets (`settings/presets/face`), quick faces, Flex Scale (-5..5), Randomize, quick filter and flex groups with their own Randomize / Clear.
+- **Eye Poser** — 2D eye pad, Strabismus, eye size (`r_eyesize`), look at a clicked point / at you / reset aim.
+- **Finger Poser** — works for the whole model too (Right / Left hand buttons), presets (`settings/presets/finger`), axis restriction, the GM:FM bend slider stays.
+- **Inflator** — click or hold a body part in the viewport to make it fatter, Shift + click to make it thinner, reset all body parts.
+- The panels are on by default; the gear menu of the Animation Set Editor or `gmfm_gmod_posers 0` brings the SFM sliders back. All edits undo, auto key and key as before.
+
+**Scene effects and tools**
+
+- **Effect points** — an effect with a length (tracer, beam) shows two draggable points in the viewport; move one and the other stays, the gizmo moves both; points can be put with a click. `lua/speditor/cl_fxpoints.lua`
+- **Spy invisibility** — Team Fortress 2's cloak shader on any object: three styles, presets or any colour, with attached objects; Invisibility 0..1 is keyed or set by Vanish / Appear / Flicker buttons; Refraction sets the distortion. `lua/speditor/cl_cloak.lua`
+- **Change of material** — an object goes from its own material to another from the feet up, from the head down, along the effect arrow or dissolving, with a glowing edge; material picker, path entry and eyedropper; Change 0..1 keyed. `lua/speditor/cl_matfx.lua`
+- **Decals** — Create → Create decals… opens the Decals window (common decals, game sets, materials by folder, addons, mounted games), search and preview, click placement, attachment to bones on bodies, size, other variant and appear / vanish keys; up to 256 decals. The Effects window also lists particles of other mounted games. `lua/speditor/cl_decals.lua`
+- **Curves and arrays** — Create → Curve: circle, line, arc, square, wave, spiral or drawn with clicks; Bezier points with handles, smooth, insert, delete, closed, visible on the render as a coloured line; array along the curve with copies, turning, keyed Shift and Same / Each apart modes. `lua/speditor/cl_curves.lua`
+- **Add scene to current** — Scene page → Add to current: objects come where they were saved with attachments and animation; keys are recalculated at another frame rate and the timeline grows; camera cuts, FX clips, frame rate, work camera and environment stay the current scene's; one undo step. `lua/speditor/cl_scenemerge.lua`
+- **Localization and documentation** — English, Russian and Simplified Chinese texts for the new tools, new in-game guides (GMod tools, effect points, spy invisibility, change of material, decals, curves, merging scenes, saving the map, safe render), About entries and this README.
+
+**Fixes**
+
+- **Map saves in singleplayer** — GM:FM scenes are saved inside Garry's Mod save games: after loading, objects, lights, cameras, effects and their animation (keys, sounds, cuts, tracks) come back in the Animation Set Editor; copies restored by the engine are replaced by the saved scene, so nothing is duplicated. `lua/speditor/sv_save.lua`, `sv_persistence.lua`
+- **SFM theme error** — `derma_gwen.lua: attempt to index local 'tex' (a nil value)` when a theme texture is not loaded: the skin now checks the texture before making its nine-slice frame. `lua/speditor/skins/sfm.lua`
+- **Safe render** — heavy maps / very large model meshes no longer crash the game with `CMatQueuedRenderContext:AllocVertices failed`: Safe render (`gmfm_render_safe_light`: 0 off, 1 auto, 2 always; in Render → Picture) skips light shadow maps, soft shadow passes, AO and multi-pass smoothing/DOF on a heavy scene; Render views no longer draw the HUD, view model, monitors or engine post-processing. `lua/speditor/cl_render.lua`, `cl_export.lua`, `cl_shadows.lua`, `cl_lights.lua`
+- **Gameplay take sounds** — sounds inserted on the timeline are heard while recording gameplay, from the player's ears and following the take's animation frame; they are not recorded back into the take. `lua/speditor/saeditor/cl_saeditor_sound.lua`
+- **Camera flight rebind** — Interface settings → Keys → Fly camera (hold), right mouse button by default or any key such as Alt; both viewports and the movement keys work with it. `lua/speditor/cl_keys.lua`, `cl_camera.lua`
+- **Animation import for one-bone models** — a `prop_dynamic` model without physics with one bone (for example a vehicle rotor) now imports its sequence onto the root bone. `lua/speditor/saeditor/cl_saeditor.lua`, `cl_saeditor_ui.lua`, `sv_saeditor.lua`
+- **Face on models without physics** — a `prop_dynamic` (such as an HWM playermodel) resets its flex weights every tick; the editor keeps the set slider values and paused face keys applied. `lua/speditor/sh_util.lua`, `sv_speditor.lua`, `saeditor/sv_saeditor.lua`
+- **Pelvis drag** — dragging the root physics body of a ragdoll always carries the whole body, even with carrying children switched off. `lua/speditor/cl_gizmo.lua`
+
+<details>
+<summary><b>Previous releases — r1.2.3, r1.2.2, r1.2.1 and r1.2</b></summary>
+
+### Changes and fixes (r1.2.3)
 
 Release r1.2.3 collects the fixes made after r1.2.2.
 
@@ -98,9 +136,6 @@ Release r1.2.3 collects the fixes made after r1.2.2.
 - **Move gizmo** — the orange outer ring is back: drag it to slide the object freely in the screen plane, as in SFM.
 - **Materials** — replacing a material in Object properties accepts a raw `.vtf` path (with or without `materials/`): it uses the matching `.vmt` next to the texture, or shows a message if there is none.
 - **Video** — a rendered AVI is named `<name>.avi.dat` because the game does not let the editor write `.avi` directly. VLC plays it as it is; remove `.dat` from the name for other players.
-
-<details>
-<summary><b>Previous releases — r1.2.2, r1.2.1 and r1.2</b></summary>
 
 ### Changes and fixes (r1.2.2)
 

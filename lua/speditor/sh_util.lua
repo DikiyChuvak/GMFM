@@ -161,6 +161,12 @@ end
 
 function SPeditor.FlexSet(ent, i, v)
 	local mn, mx = ent:GetFlexBounds(i)
+	if SERVER and IsValid(ent) then
+		-- models without physics reset their face weights to the idle animation on the next
+		-- SetupBones tick: remember the wanted slider value so the server can put it back
+		ent.SPeditor_FlexHold = ent.SPeditor_FlexHold or {}
+		ent.SPeditor_FlexHold[i] = v
+	end
 	if mn and mx and mx > mn then v = (v - mn) / (mx - mn) end
 	ent:SetFlexWeight(i, v)
 end

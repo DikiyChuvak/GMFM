@@ -62,6 +62,7 @@ K.LIST = {
 	{ id = "pose_paste",     kind = "press", group = "keys_g_edit",   desc = "pose_paste",          key = KEY_V, ctrl = true },
 
 	{ id = "camview",        kind = "press", group = "keys_g_camera", desc = "help_camview",        key = KEY_V },
+	{ id = "fly_hold",       kind = "hold",  group = "keys_g_camera", desc = "keys_fly_hold",       key = MOUSE_RIGHT },
 	{ id = "fly_forward",    kind = "hold",  group = "keys_g_camera", desc = "keys_fly_forward",    key = KEY_W },
 	{ id = "fly_back",       kind = "hold",  group = "keys_g_camera", desc = "keys_fly_back",       key = KEY_S },
 	{ id = "fly_left",       kind = "hold",  group = "keys_g_camera", desc = "keys_fly_left",       key = KEY_A },

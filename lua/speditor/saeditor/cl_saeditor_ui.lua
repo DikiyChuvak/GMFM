@@ -2400,7 +2400,7 @@ COMP:AddPage({ id = "sa_timeline", titleKey = "sa_timeline", icon = "icon16/film
 ---------------------------------------------------------------------
 -- a character: a ragdoll, or a model without physics posed by its bones (prop_dynamic)
 local function animatable(ent)
-	return IsValid(ent) and (C.IsRagdoll(ent) or (ent:GetClass() == "prop_dynamic" and (ent:GetBoneCount() or 0) > 1))
+	return IsValid(ent) and (C.IsRagdoll(ent) or (ent:GetClass() == "prop_dynamic" and (ent:GetBoneCount() or 0) >= 1))
 end
 SA.CanImport = animatable
 

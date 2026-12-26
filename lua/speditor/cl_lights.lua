@@ -558,9 +558,14 @@ end
 function Lt.GetSampleCount() return math.Clamp(cvSoft:GetInt(), 2, 128) end
 function Lt.SetSampleCount(n) RunConsoleCommand("gmfm_softlight_samples", tostring(math.Clamp(math.floor(n), 2, 128))) end
 
+local safeMode = false
+-- Safe render: no soft shadow passes (each one moves and updates the shadowed lights)
+function Lt.SetSafe(on) safeMode = on and true or false end
+function Lt.Safe() return safeMode end
+
 -- How many passes soft shadows need; 0 — the scene has no lights with a size
 function Lt.SoftSamples()
-	if #softLights() == 0 then return 0 end
+	if safeMode or #softLights() == 0 then return 0 end
 	return Lt.GetSampleCount()
 end
 

@@ -579,6 +579,11 @@ SPeditor.Lang = {
 		render_engine = "Engine frame: shaders from addons and the Workshop",
 		render_tab_still = "Picture", render_tab_anim = "Animation", render_go_anim = "Render animation",
 		render_no_anim = "The scene has no animation yet",
+		render_safe_light = "Safe render", render_safe_0 = "Off", render_safe_1 = "Auto (heavy scenes)", render_safe_2 = "Always",
+		render_safe_light_tip = "Skips light shadow maps, soft shadow passes, AO and multi-pass smoothing/DOF when the scene has a very heavy model mesh or many entities, so the game does not crash with AllocVertices failed. Auto is the default.",
+		render_safe_note = "Heavy scene: safe render on (no light shadows, soft shadow passes, AO or multi-pass AA/DOF)",
+		save_restored = "Save loaded: %s objects restored in the editor",
+		keys_fly_hold = "Fly camera (hold)",
 		render_ssao = "Ambient occlusion (SSAO, experimental)", render_ssao_radius = "SSAO radius, units", render_ssao_strength = "SSAO strength", render_ssao_passes = "SSAO passes (renders)", render_ssao_passes_tip = "As in SFM's progressive render: the occlusion is taken this many times, each time with the directions turned another way, and averaged — the finished frame has no noise. The preview and the viewport take up to 4. 1 = one pass.",
 		render_ssao_tip = "Soft contact shadows in corners, folds and under objects, as in SFM. The editor's own effect: no other addon is needed. Seen in the preview, the render, the video and the Render look of the viewport. Experimental: dark halos, stripes or flicker may appear — turn it off if the frame looks wrong.",
 		render_engine_tip = "The picture is rendered by the game's own renderer through the chosen camera, with every enabled post-processing addon (standard GMod effects, Workshop shaders, shaders built on GShader Library), then taken from the screen. Limits: the resolution is not higher than the screen, 2× smoothing is not applied. Depth of field (b0.2.6) takes one engine frame for every pass of the lens, so it renders slower.",
@@ -685,6 +690,7 @@ SPeditor.Lang = {
 		win_ref = "Reference video", ref_title = "Reference video", ref_pick = "Choose a clip", ref_none = "No clips yet. Copy .webm or .mov files into the folder shown above and press Refresh. A clip plays in this window; the editor stays usable beside it.", ref_folder = "Folder", ref_refresh = "Refresh list", ref_copy = "Copy the folder path", ref_copied = "The folder path is on the clipboard: paste it into a file manager", ref_sync_start = "Start at the playhead", ref_sync_stop = "Stop following the timeline", ref_sync_on = "The clip follows the timeline from frame %d", ref_sync_off = "The clip plays on its own",
 		win_effects = "Effect Browser", obj_name_effect = "Effect", hist_effect = "effect",
 		err_limit_effect = "Effect limit reached", err_effect_name = "No such effect",
+		err_limit_decal = "Decal limit reached",
 		eff_add = "Add an effect…", eff_play = "Play from the start", eff_replace = "Choose another effect…",
 		eff_moments = "Moment of the effect", eff_moment_s = "%.2f s after the start",
 		eff_src_pcf = "Particles", eff_src_tool = "Emitter effect", eff_src_lua = "Effect",
@@ -702,7 +708,7 @@ SPeditor.Lang = {
 		effb_autoplay = "Play in the animation",
 		effb_autoplay_tip = "In a scene with animation a new effect plays from the playhead to the end, as a particle system in an SFM shot: it is keyed so that at the playhead it shows what the preview shows. Off - it stands still at its moment (posters). Change it later: right-click the effect - Animation - Play the effect from this frame.",
 		effb_need_effect = "Select an effect object first",
-		effb_pcf_game = "Particles of the game", effb_pcf_addons = "Particles of addons",
+		effb_pcf_game = "Particles of the game", effb_pcf_addons = "Particles of addons", effb_pcf_games = "Particles of other games",
 		effb_tool = "Emitter tool effects", effb_engine = "Engine effects", effb_lua = "Lua effects",
 		effb_hint_pcf = "Particle effects can be stopped at any moment: they suit both stills and a frame-by-frame render. Double click — add to the scene.",
 		effb_hint_live = "These effects play by themselves and cannot be stopped at a moment. Some of them need a weapon or a character and show nothing alone.",
@@ -973,6 +979,22 @@ SPeditor.Lang = {
 		about_r121_9 = "A bone key of a hand or foot in the move mode now holds its IK chain (the shoulder, elbow and wrist), so the first position key is not lost and the limb plays. Rotation keys are as before.",
 		about_r121_10 = "Transparent background has more settings: edge cutoff, edge softness, clean edge colour and a checkerboard preview in the Render window. It is a still-picture feature only: an animation always has an opaque background. With the Steam screenshot format the transparent PNG is saved and the Steam screenshot is taken over black.",
 		about_r121_11 = "Faces set in a scene are saved again: a slider at the middle of a two-sided TF2 face (0) was left out, and the scene came back with the model's bottom home (a crooked face). Older scenes without the new marker open with the rest face; pending face edits are sent before the scene is written.",
+		about_r13_1 = "r1.3 brings Garry's Mod's own Poser tools into the Animation Set Editor, new scene effects and tools — effect points, spy invisibility, change of material, decals, curves and arrays along them, adding a saved scene to the current one — and fixes for the reports after r1.2.3.",
+		about_r13_2 = "GMod Poser tools in the Animation Set Editor: Face Poser with the tool's presets, quick faces, Flex Scale, Randomize, quick filter and flex groups; Eye Poser with a 2D pad, Strabismus, eye size, look at a clicked point and look at you; Finger Poser for the whole model with presets and axis restriction; Inflator to fatten or thin a body part by clicking it in the viewport. The gear menu of the list or gmfm_gmod_posers 0 brings the SFM sliders back; all edits undo, auto key and key as before.",
+		about_r13_3 = "Effect points: an effect with a length (a tracer, a beam) shows two points in the viewport — where it starts and where it ends. Drag one point and the other stays; the gizmo moves both. The same points can be put with a click, as with the tool gun.",
+		about_r13_4 = "Spy invisibility: Effects → Spy invisibility puts Team Fortress 2's cloaking shader on any object — a coloured silhouette the scene bends through that vanishes. Three styles, presets or any colour, with the objects attached to it; Invisibility 0..1 is keyed or set by the Vanish / Appear / Flicker buttons, Refraction sets the distortion. It shows in the viewports and in the render and is saved with the scene.",
+		about_r13_5 = "Change of material: an object goes from its own material to another one — from the feet up, from the head down, along the arrow of the effect or dissolving — with a glowing edge. The new material is picked from the game's materials, by path or with the eyedropper on another object; Change 0..1 is keyed or set by buttons. Opaque materials are drawn over the object and its shadow stays; see-through materials replace the old one completely.",
+		about_r13_6 = "Decals: Create → Create decals… opens the Decals window with the common decals, the game's decal sets, materials by folder and decals of addons and mounted games, with search and a preview. Double click a decal and click surfaces in the viewport; on a body it holds to the bone it lies on, on the map it turns with the gizmo. Size, another variant and appear / vanish keys are in the Animation Set Editor. The Effects window also lists particles of other mounted games.",
+		about_r13_7 = "Curves and arrays along them: Create → Curve makes a circle, line, arc, square, wave, spiral or a curve drawn with clicks. Points are Bezier points with handles, can be keyed, smoothed, added and deleted; a curve can be closed and drawn on the render as a coloured line. An array repeats a model, light or effect along the curve: copies, turning along the curve, Shift along it keyed; in Same the copies repeat the source object, in Each apart they become objects of their own.",
+		about_r13_8 = "Add to current scene: the Scene page and the right-click menu of a saved scene add its objects where they were saved, with attachments and animation — keys, procedural motion, sounds, bookmarks and tracks. Keys are recalculated when the frame rates differ and the timeline grows when the added scene is longer; camera cuts, FX clips, frame rate, work camera and environment stay the current scene's. The merge is one Undo step.",
+		about_r13_9 = "Localization and documentation: the new tools have English, Russian and Simplified Chinese interface texts, new guides in Help → How to use (GMod tools, effect points, spy invisibility, change of material, decals, curves, merging scenes), entries with links in About → What's new and an updated README.",
+		about_r13_10 = "Saving the map in singleplayer: GM:FM scenes are now saved inside Garry's Mod save games. After loading, the objects, lights, cameras, effects and their animation (keys, sounds, cuts, tracks) come back in the Animation Set Editor; the copies restored by the engine are replaced by the saved scene, so nothing is duplicated and models do not have to be taken from the world again. Fixed the SFM theme error derma_gwen.lua: attempt to index local tex (a nil value) when a theme texture is not loaded.",
+		about_r13_11 = "Safe render against crashes on heavy maps (CMatQueuedRenderContext:AllocVertices failed): on a scene with a huge model mesh or very many entities the render runs without light shadow maps, soft shadow passes, AO passes and multi-pass smoothing/DOF (gmfm_render_safe_light: 0 off, 1 auto — default, 2 always; also in Render → Picture). The render view also no longer draws the HUD, view model, monitors or engine post-processing.",
+		about_r13_12 = "Gameplay takes: the sounds inserted on the timeline are now heard while recording, from the player's ears, following the frame of the take's animation; they are not recorded into the take again.",
+		about_r13_13 = "Camera flight can be rebound: Interface settings → Keys → Fly camera (hold) — right mouse button by default, or any key such as Alt; the movement keys, faster/slower keys and the viewports work with it as before.",
+		about_r13_14 = "Import model animation now accepts a model without physics with a single bone (for example a vehicle rotor or a one-bone prop_dynamic): the root turn and shift become keys. Models with no bones at all still show that there is no skeleton to animate.",
+		about_r13_15 = "Face on models without physics: a prop_dynamic model (such as an HWM playermodel) resets its flex weights to its idle pose every tick; the editor now keeps the slider values you set (and paused face keys) applied, so the face moves and stays where it was set.",
+		about_r13_16 = "Dragging the pelvis (the root physics body of a ragdoll) with the gizmo now always carries the whole body, even if carrying children was switched off; planted feet and IK work as before.",
 		about_r123_1 = "r1.2.3 collects the fixes made after r1.2.2.",
 		about_r123_2 = "A child attached to an object that is then deleted comes back attached at the same place on its parent when the deletion is undone with Ctrl+Z, even if the child was deleted too.",
 		about_r123_3 = "Ghosts have an opacity setting: right-click the ghost button on the timeline for the slider (gmfm_ghost_alpha, 5–100%).",
@@ -1637,6 +1659,11 @@ SPeditor.Lang = {
 		render_engine = "Кадр движка: шейдеры аддонов и мастерской",
 		render_tab_still = "Картинка", render_tab_anim = "Анимация", render_go_anim = "Рендер анимации",
 		render_no_anim = "В сцене пока нет анимации",
+		render_safe_light = "Безопасный рендер", render_safe_0 = "Выкл.", render_safe_1 = "Авто (тяжёлые сцены)", render_safe_2 = "Всегда",
+		render_safe_light_tip = "Пропускает карты теней света, проходы мягких теней, AO и многопроходное сглаживание/ГРИП, когда в сцене очень тяжёлая модель или много сущностей, чтобы игра не упала с AllocVertices failed. По умолчанию — авто.",
+		render_safe_note = "Тяжёлая сцена: включён безопасный рендер (без теней света, мягких теней, AO и многопроходных сглаживания/ГРИП)",
+		save_restored = "Сейв загружен: объектов восстановлено в редакторе: %s",
+		keys_fly_hold = "Полёт камеры (удерживать)",
 		render_ssao = "Затенение окружения (SSAO, экспериментально)", render_ssao_radius = "Радиус SSAO, единицы", render_ssao_strength = "Сила SSAO", render_ssao_passes = "Проходов SSAO (рендер)", render_ssao_passes_tip = "Как накопительный рендер SFM: затенение считается столько раз, каждый раз с повёрнутыми направлениями, и усредняется — на готовом кадре нет шума. Превью и вьюпорт берут не больше 4. 1 = один проход.",
 		render_ssao_tip = "Мягкие контактные тени в углах, складках и под предметами, как в SFM. Собственный эффект редактора: другие аддоны не нужны. Видно в превью, рендере, видео и виде рендера во вьюпорте. Экспериментально: возможны тёмные ореолы, полосы или мерцание — выключите, если кадр выглядит неправильно.",
 		render_engine_tip = "Кадр снимает сам движок игры через выбранную камеру — со всеми включёнными эффектами аддонов (стандартная пост-обработка GMod, шейдеры из мастерской, шейдеры на GShader Library) — и забирается с экрана. Ограничения: разрешение не выше разрешения экрана, сглаживание 2× не применяется. Глубина резкости (b0.2.6) берёт по кадру движка на каждый проход объектива, поэтому рендерится дольше.",
@@ -1743,6 +1770,7 @@ SPeditor.Lang = {
 		win_ref = "Опорное видео", ref_title = "Опорное видео", ref_pick = "Выберите ролик", ref_none = "Роликов пока нет. Скопируйте в папку выше файлы .webm или .mov и нажмите «Обновить». Ролик играет в этом окне, редактор остаётся доступен рядом.", ref_folder = "Папка", ref_refresh = "Обновить список", ref_copy = "Копировать путь к папке", ref_copied = "Путь к папке в буфере обмена: вставьте его в проводник", ref_sync_start = "Начать с текущего кадра", ref_sync_stop = "Не следовать за таймлайном", ref_sync_on = "Ролик следует за таймлайном с кадра %d", ref_sync_off = "Ролик играет сам по себе",
 		win_effects = "Обозреватель эффектов", obj_name_effect = "Эффект", hist_effect = "эффект",
 		err_limit_effect = "Достигнут лимит эффектов", err_effect_name = "Такого эффекта нет",
+		err_limit_decal = "Достигнут лимит декалей",
 		eff_add = "Добавить эффект…", eff_play = "Проиграть с начала", eff_replace = "Выбрать другой эффект…",
 		eff_moments = "Момент эффекта", eff_moment_s = "%.2f с после начала",
 		eff_src_pcf = "Частицы", eff_src_tool = "Эффект эмиттера", eff_src_lua = "Эффект",
@@ -1760,7 +1788,7 @@ SPeditor.Lang = {
 		effb_autoplay = "Проигрывать в анимации",
 		effb_autoplay_tip = "В сцене с анимацией новый эффект проигрывается от плейхеда до конца, как система частиц в шоте SFM: ключи ставятся так, что на плейхеде он такой же, как в превью. Выключено - стоит на месте в своём моменте (постеры). Изменить потом: правый клик по эффекту - Анимация - Проиграть эффект с этого кадра.",
 		effb_need_effect = "Сначала выделите объект-эффект",
-		effb_pcf_game = "Частицы игры", effb_pcf_addons = "Частицы аддонов",
+		effb_pcf_game = "Частицы игры", effb_pcf_addons = "Частицы аддонов", effb_pcf_games = "Частицы других игр",
 		effb_tool = "Эффекты инструмента «Эмиттер»", effb_engine = "Эффекты движка", effb_lua = "Lua-эффекты",
 		effb_hint_pcf = "Эффекты из частиц можно остановить на любом моменте: они подходят и для кадра, и для покадрового рендера. Двойной щелчок — добавить в сцену.",
 		effb_hint_live = "Эти эффекты проигрываются сами, остановить их на моменте нельзя. Некоторым нужно оружие или персонаж — сами по себе они ничего не покажут.",
@@ -2031,6 +2059,22 @@ SPeditor.Lang = {
 		about_r121_9 = "Ключ кости кисти или стопы в режиме перемещения теперь хранит всю цепь IK (плечо, локоть и кисть), поэтому первый ключ положения не пропадает и конечность проигрывается. Ключи поворота — как раньше.",
 		about_r121_10 = "У прозрачного фона появились настройки: порог края, мягкость края, чистый цвет края и предпросмотр на шахматке в окне «Рендер». Это только для статичных картинок: у анимации фон всегда непрозрачный. С форматом «Скриншот Steam» прозрачный PNG сохраняется, а снимок для Steam делается на чёрном фоне.",
 		about_r121_11 = "Лица, выставленные в сцене, снова сохраняются: ползунок в середине двустороннего лица TF2 (0) пропускался, и сцена открывалась с нижним «домашним» положением модели (кривое лицо). Старые сцены без новой пометки открываются с лицом в покое; неотправленные правки лица уходят до записи сцены.",
+		about_r13_1 = "r1.3 переносит в Animation Set Editor родные инструменты Garry's Mod, добавляет новые эффекты и инструменты сцены — точки эффектов, невидимость шпиона, смену материала, декали, кривые и массив по ним, добавление сохранённой сцены к текущей — и исправления по репортам после r1.2.3.",
+		about_r13_2 = "Инструменты GMod в Animation Set Editor: позер лица с пресетами инструмента, быстрыми лицами, Flex Scale, случайными значениями, быстрым фильтром и группами мимики; позер глаз с 2D-площадкой, косоглазием, размером глаз, взглядом в точку и на вас; позер пальцев для всей модели с пресетами и ограничением осей; насос, который утолщает или утончает часть тела щелчком во вьюпорте. Шестерёнка в списке или gmfm_gmod_posers 0 возвращают ползунки SFM; все правки отменяются, ставятся на автоключ и в ключи как раньше.",
+		about_r13_3 = "Точки эффектов: у эффекта с длиной (трассер, луч) во вьюпорте видно две точки — откуда он идёт и куда. Тянешь одну — вторая стоит на месте; гизмо двигает обе сразу. Точки можно ставить и щелчком, как тулганом.",
+		about_r13_4 = "Невидимость шпиона: Эффекты → Невидимость шпиона надевает шейдер маскировки Team Fortress 2 на любой объект — цветной силуэт, сквозь который преломляется сцена, и он исчезает. Три стиля, готовые цвета или любой свой, вместе с прикреплёнными объектами; Невидимость 0..1 ставится ключами или кнопками «Исчезнуть / Появиться / Мигнуть с этого кадра», Преломление задаёт искажение. Видна во вьюпортах и на рендере, сохраняется со сценой.",
+		about_r13_5 = "Смена материала: объект переходит со своего материала на другой — снизу вверх, сверху вниз, по стрелке эффекта или растворением — со светящейся кромкой. Новый материал выбирается из материалов игры, по пути или пипеткой с другого объекта; Переход 0..1 ставится ключами или кнопками. Непрозрачный материал рисуется поверх объекта, и тень остаётся; пропускающий свет заменяет старый полностью.",
+		about_r13_6 = "Декали: Создать → Создать декали… открывает окно «Декали» с основными декалями, наборами игры, материалами по папкам, декалями аддонов и подключённых игр, с поиском и картинкой. Двойной щелчок по декали и щелчки по поверхностям во вьюпорте; на теле она держится за кость, на карте поворачивается гизмо. Размер, другой вариант и ключи появления / исчезновения — в Animation Set Editor. В окне эффектов также есть частицы других подключённых игр.",
+		about_r13_7 = "Кривые и массив по ним: Создать → Кривая делает круг, линию, дугу, квадрат, волну, спираль или кривую, нарисованную щелчками. Точки — точки Безье с ручками, их можно ставить на ключи, сглаживать, добавлять и удалять; кривую можно замкнуть и нарисовать на рендере цветной линией. Массив повторяет модель, свет или эффект вдоль кривой: число копий, поворот по кривой, Сдвиг по кривой на ключах; в режиме «Одинаково» копии повторяют исходный объект, в «Каждую отдельно» становятся своими объектами.",
+		about_r13_8 = "Добавить к текущей сцене: страница «Сцена» и правый щелчок по сохранённой сцене добавляют её объекты туда, где они были сохранены, с прикреплениями и анимацией — ключами, процедурным движением, звуками, закладками и дорожками. При разной частоте кадров ключи пересчитываются, а таймлайн удлиняется, если добавленная сцена длиннее; склейки камер, FX-клипы, частота кадров, рабочая камера и окружение остаются от текущей сцены. Всё слияние — один шаг отмены.",
+		about_r13_9 = "Локализация и документация: у новых инструментов есть строки интерфейса на английском, русском и упрощённом китайском, новые статьи в «Справка → Как пользоваться» (инструменты GMod, точки эффектов, невидимость шпиона, смена материала, декали, кривые, слияние сцен), пункты со ссылками в «О программе → Что нового» и обновлённый README.",
+		about_r13_10 = "Сохранение карты в одиночной игре: сцены GM:FM теперь сохраняются вместе с сейвом Garry's Mod. После загрузки объекты, свет, камеры, эффекты и их анимация (ключи, звуки, склейки, дорожки) возвращаются в Animation Set Editor; копии, восстановленные движком, заменяются сохранённой сценой, поэтому ничего не дублируется и модели не нужно заново брать из мира. Исправлена ошибка темы SFM derma_gwen.lua: attempt to index local tex (a nil value), когда текстура темы не загружена.",
+		about_r13_11 = "Безопасный рендер от крашей на тяжёлых картах (CMatQueuedRenderContext::AllocVertices failed): на сцене с очень тяжёлой моделью или большим числом сущностей рендер идёт без карт теней света, проходов мягких теней, AO и многопроходного сглаживания/ГРИП (gmfm_render_safe_light: 0 выкл., 1 авто — по умолчанию, 2 всегда; также в Рендер → Картинка). Вид рендера также больше не рисует HUD, вьюмодель, мониторы и постобработку движка.",
+		about_r13_12 = "Запись игры: звуки, вставленные на таймлайн, теперь слышны во время дубля — из ушей игрока, в такт кадру анимации дубля; обратно в дубль они не записываются.",
+		about_r13_13 = "Полёт камеры можно переназначить: Настройки интерфейса → Клавиши → Полёт камеры (удерживать) — по умолчанию правая кнопка мыши или любая клавиша, например Alt; клавиши движения, быстрее/медленнее и вьюпорты работают с ней как раньше.",
+		about_r13_14 = "Импорт анимации модели теперь принимает модель без физики с одной костью (например ротор техники или prop_dynamic с одной костью): поворот и сдвиг корневой кости становятся ключами. Модели вообще без костей по-прежнему показывают, что анимировать нечего.",
+		about_r13_15 = "Лицо на моделях без физики: модель prop_dynamic (например playermodel HWM) каждый тик сбрасывает веса флексов к позе покоя; редактор теперь удерживает выставленные ползунки (и ключи лица на паузе), поэтому лицо двигается и остаётся таким, каким его поставили.",
+		about_r13_16 = "Перетаскивание таза (корневого физического тела рэгдолла) гизмо теперь всегда ведёт за собой всё тело, даже если перенос детей был выключен; посаженные стопы и IK работают как раньше.",
 		about_r123_1 = "r1.2.3 собирает исправления, сделанные после r1.2.2.",
 		about_r123_2 = "Предмет, привязанный к объекту, который затем удалили, снова привязывается на то же место на родителе, когда удаление отменяют через Ctrl+Z, даже если предмет тоже был удалён.",
 		about_r123_3 = "У призраков появилась настройка прозрачности: правый клик по кнопке призраков на таймлайне открывает ползунок (gmfm_ghost_alpha, 5–100%).",
@@ -2146,12 +2190,12 @@ end
 -- Languages (a0.7). English and Russian are built in; the community adds others as
 -- language packs: any addon puts a file into lua/speditor_lang/<code>.lua that calls
 --
---   SPeditor.AddLanguage({
---       code = "ja", name = "日本語", author = "…", version = "a0.7",
---       font = "Meiryo",                 -- optional: the interface font for this language
---       strings = { menu_file = "ファイル", … },        -- keys of SPeditor.Lang.en
---       texts = { ["English text of a guide"] = "…" }, -- Help → How to use, by its English text
---   })
+-- SPeditor.AddLanguage({
+-- code = "ja", name = "日本語", author = "…", version = "a0.7",
+-- font = "Meiryo",                 -- optional: the interface font for this language
+-- strings = { menu_file = "ファイル", … },        -- keys of SPeditor.Lang.en
+-- texts = { ["English text of a guide"] = "…" }, -- Help → How to use, by its English text
+-- })
 --
 -- A key the pack does not have is shown in English. A ready template with every key:
 -- Help → Language → Write a translation template (console: gmfm_lang_template <code>).

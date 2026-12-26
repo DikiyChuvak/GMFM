@@ -439,9 +439,13 @@ local function buildItems(tgt)
 		return items
 	end
 	local items = {}
+	-- the root physics body (the pelvis) always carries the whole body, even if carryChildren
+	-- was switched off: moving only body 0 leaves every other frozen body behind and the
+	-- constraints stop the pelvis from moving at all
+	local carryAll = C.gizmo.carryChildren or tgt.physIdx == 0
 	for b = 0, ent:GetBoneCount() - 1 do
 		local pi = C.PhysIndexOfBone(ent, b)
-		if pi and (b == tgt.bone or (C.gizmo.carryChildren and isDescendant(ent, b, tgt.bone))) then
+		if pi and (b == tgt.bone or (carryAll and isDescendant(ent, b, tgt.bone))) then
 			local p, a = C.GetBoneWorld(ent, b)
 			if p then items[#items + 1] = { physIdx = pi, p0 = p, a0 = a } end
 		end
@@ -1238,8 +1242,11 @@ SPeditor.Hook("Think", "SPeditor.GizmoInput", function()
 	local alt = input.IsKeyDown(KEY_LALT) or input.IsKeyDown(KEY_RALT)
 	local hovering = C.MouseInViewport() and not C.camMode
 	local tgt = getTarget()
+	-- the points of the selected effect come before the gizmo (cl_fxpoints.lua)
+	local FXP = SPeditor.FxPoints
+	local fxHover = hovering and not alt and FXP and (FXP.Dragging() or FXP.Hover() ~= nil)
 	if not g.drag then
-		g.hover = (tgt and hovering) and hitTest(tgt) or nil
+		g.hover = (tgt and hovering and not fxHover) and hitTest(tgt) or nil
 		-- the bone a click would pick (the skeleton is shown, nothing of the gizmo is under the cursor)
 		local ent = C.selected
 		C.hoverRig = (hovering and not g.hover and SPeditor.Rig) and SPeditor.Rig.Pick(ent) or nil
@@ -1262,6 +1269,8 @@ SPeditor.Hook("Think", "SPeditor.GizmoInput", function()
 		-- a placing tool (b0.2.1, the NPCs of a take) takes the click instead of the selection
 		if hovering and not alt and C.placeTool then
 			C.placeTool.click()
+		elseif hovering and not alt and FXP and FXP.Press() then
+			-- a point of the selected effect taken by the mouse: cl_fxpoints.lua drags it
 		elseif hovering and not alt then
 			onPress(tgt)
 		end

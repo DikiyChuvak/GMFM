@@ -404,6 +404,9 @@ local function renderScene(rt, src, rw, rh, pass, wrap2D, fullbright, aspect)
 			origin = src.origin, angles = src.angles, fov = src.fov,
 			x = 0, y = 0, w = rw, h = rh, aspect = aspect or (rw / rh),
 			drawviewer = true, znear = R.ZNear(src),
+			-- the render is only the scene: no HUD, view model, monitors or engine post-processing
+			-- (the depth pass already turns them off; missing fields otherwise repeat the live view)
+			drawhud = false, drawviewmodel = false, drawmonitors = false, dopostprocess = false,
 			-- the lens of a depth of field pass and the smoothing's sub-pixel shift (R.OffCenter)
 			offcenter = R.OffCenter(src, rw, rh, aspect or (rw / rh)),
 	})
@@ -567,7 +570,7 @@ local function shootLook(state, pass)
 	-- "Engine frame": the engine shoots the view with the addon shaders (SSAO / HBAO of
 	-- GShader Library, bloom, SMAA…), as the render does in this mode; no depth of field then
 	local fullbright = C.fullbright or GetConVar("gmfm_render_fullbright"):GetBool()
-	if R.EngineFor(fullbright) then
+	if R.EngineFor(fullbright) and not R.NeedsSafeRender() then
 		R.FinishEngineFrame()
 		local E = R.Engine
 		-- (round 10) at rest, with depth of field: one engine frame a pass of the lens, cut out shifted
@@ -660,12 +663,16 @@ local function shootLook(state, pass)
 		opts.dof = nil
 		opts.softMax = LOOK_FAST_PASSES
 	end
+	local safe = R.NeedsSafeRender()
+	if safe then opts.safe = true end
 	local prevHide, prevExp = C.hideUI, C.exporting
 	C.hideUI, C.exporting = true, true
+	if safe then R.SetSafeRender(true) end
 	local ok, rt = pcall(function()
 		local base = R.RenderBase(R.FXSource(src, fx), pw, ph, opts)
 		return R.ApplyFX(base, fx, pw, ph, aspect)
 	end)
+	if safe then R.SetSafeRender(false) end
 	C.hideUI, C.exporting = prevHide, prevExp
 	if not ok then
 		ErrorNoHalt("[GM:FM] render look: " .. tostring(rt) .. "\n")
@@ -1402,6 +1409,82 @@ function R.Copy(from, to)
 	render.PopRenderTarget()
 end
 
+---------------------------------------------------------------------
+-- Safe render (heavy maps and models)
+-- A render that draws the scene through a light's shadow map (ProjectedTexture) or through the
+-- AO depth override can overflow the engine's queued vertex buffer on maps with very heavy
+-- models: "CMatQueuedRenderContext::AllocVertices failed. Something is trying to render far too
+-- many things!" (a fatal engine error that Lua cannot catch). In safe mode the export runs
+-- without light shadow maps, soft shadow passes and AO multi-passes; the picture keeps its
+-- geometry, materials, DOF-free lighting and camera effects.
+---------------------------------------------------------------------
+local cvSafeLight = CreateClientConVar("gmfm_render_safe_light", "1", true, false,
+	"GM:FM safe render: no light shadows / soft shadow passes / AO on heavy maps and models (0 off, 1 auto, 2 always)", 0, 2)
+function R.SafeLightMode() return cvSafeLight:GetInt() end
+function R.SafeRender() return R.safeRender == true end
+
+function R.SetSafeRender(on)
+	on = on and true or false
+	if R.safeRender == on then return end
+	R.safeRender = on
+	if SPeditor.Shadows and SPeditor.Shadows.SetSafe then SPeditor.Shadows.SetSafe(on) end
+	if SPeditor.Lights and SPeditor.Lights.SetSafe then SPeditor.Lights.SetSafe(on) end
+	for _, e in ipairs(ents.FindByClass("speditor_light")) do
+		if IsValid(e) and e.UpdateLight then e:UpdateLight(0, 0) end
+	end
+end
+
+local heavyCache, heavyAt = nil, 0
+local function modelTris(model)
+	if not isstring(model) or model == "" or string.sub(model, 1, 1) == "*" then return 0 end
+	if string.find(model, "^models/player/", 1) then return 0 end
+	local meshes = util.GetModelMeshes and util.GetModelMeshes(model)
+	if not istable(meshes) then return 0 end
+	local n = 0
+	for _, m in ipairs(meshes) do
+		if istable(m) then
+			local tr = m.triangles
+			if istable(tr) then n = n + #tr
+			elseif istable(m.vertices) then n = n + math.floor(#m.vertices / 3) end
+		end
+	end
+	return n
+end
+
+-- Heavy scene: lots of entities, or a model with a huge mesh (in the shadow map / AO depth pass
+-- all of its vertices go through one queued render context). Cached for a few seconds.
+function R.NeedsSafeRender()
+	local mode = cvSafeLight:GetInt()
+	if mode == 0 then return false end
+	if mode >= 2 then return true end
+	local now = RealTime()
+	if heavyCache ~= nil and now - heavyAt < 5 then return heavyCache end
+	heavyAt = now
+	local list = ents.GetAll()
+	if #list > 2500 then heavyCache = true return true end
+	local seen, total, scanned = {}, 0, 0
+	for _, e in ipairs(list) do
+		if IsValid(e) then
+			local model = e.GetModel and e:GetModel() or nil
+			if isstring(model) and model ~= "" and string.sub(model, 1, 1) ~= "*" then
+				local n = seen[model]
+				if n == nil then
+					if scanned >= 180 then heavyCache = true return true end
+					scanned = scanned + 1
+					local ok, res = pcall(modelTris, model)
+					n = ok and res or 0
+					seen[model] = n
+				end
+				if n > 250000 then heavyCache = true return true end
+				total = total + n
+				if total > 2000000 then heavyCache = true return true end
+			end
+		end
+	end
+	heavyCache = false
+	return false
+end
+
 -- The final frame: the scene (smoothing, depth of field) and camera effects on top.
 -- opts = { fullbright, ss = 1|2, dof = { aperture, samples, focus } | nil,
 -- aspect = frame proportions if it is stretched over the whole W x H texture }
@@ -1421,6 +1504,11 @@ end
 -- opts.sampleScale (0..1) makes only a part of the passes of both (frame sequences).
 function R.RenderBase(src, W, H, opts)
 	opts = opts or {}
+	if opts.safe then
+		-- heavy scene: one pass of RenderView without AO override, DOF, soft shadows or AA passes
+		opts = table.Copy(opts)
+		opts.ss = 1; opts.dof = nil; opts.soft = false; opts.aaSamples = nil; opts.softMax = nil
+	end
 	local ss = (opts.ss == 2) and 2 or 1
 	-- smoothing as SFM does it: by the passes, at the frame's own size
 	local aaN = 0
@@ -1452,7 +1540,7 @@ function R.RenderBase(src, W, H, opts)
 		local rt = liveRT("exp_" .. W .. "x" .. H, W, H)
 		renderScene(rt, src, W, H, "export", true, opts.fullbright, opts.aspect)
 		-- ambient occlusion (cl_ssao.lua) from the centre of the view
-		if R.ApplySSAO and not opts.fullbright then R.ApplySSAO(rt, src, W, H, opts.aspect, aoPasses) end
+		if R.ApplySSAO and not opts.fullbright and not opts.safe then R.ApplySSAO(rt, src, W, H, opts.aspect, aoPasses) end
 		return rt
 	end
 
@@ -1540,7 +1628,7 @@ function R.RenderBase(src, W, H, opts)
 	render.Clear(0, 0, 0, 255, true, true)
 	drawFull(matShow, result)
 	render.PopRenderTarget()
-	if R.ApplySSAO and not opts.fullbright and not opts.aoDone then R.ApplySSAO(out, src, W, H, opts.aspect, aoPasses) end
+	if R.ApplySSAO and not opts.fullbright and not opts.safe and not opts.aoDone then R.ApplySSAO(out, src, W, H, opts.aspect, aoPasses) end
 	opts.aoDone = nil
 	return out
 end

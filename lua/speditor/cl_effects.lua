@@ -92,10 +92,21 @@ function E.Files()
 			end
 		end
 	end
+	-- the particles of other mounted games (Team Fortress 2, Counter-Strike: Source…): a
+	-- game's folder name works as a path for file.Find
+	local gameOf = {}
+	for _, g in ipairs(engine.GetGames() or {}) do
+		if g.mounted and isstring(g.folder) and isstring(g.title) then
+			for _, path in ipairs(findPCF("particles/", g.folder, 1, {})) do
+				gameOf[string.lower(path)] = gameOf[string.lower(path)] or g.title
+			end
+		end
+	end
 	for _, path in ipairs(findPCF("particles/", "GAME", 1, {})) do
 		local low = string.lower(path)
+		local addon = not st[low] and addonOf[low] or nil
 		out[#out + 1] = { path = path, name = string.StripExtension(string.sub(path, 11)), stock = st[low] or false,
-			addon = not st[low] and addonOf[low] or nil }
+			addon = addon, game = not st[low] and not addon and gameOf[low] or nil }
 	end
 	table.sort(out, function(a, b)
 		if a.stock ~= b.stock then return a.stock end
@@ -272,8 +283,29 @@ function E.LuaList()
 	return out
 end
 
+-- Effects of their own kind, drawn by their own files on the objects of the scene, not
+-- played here: a spy's invisibility (cl_cloak.lua), a change of material (cl_matfx.lua), a decal
+-- (cl_decals.lua). Each file puts its table here under its source, with what the windows ask of it:
+-- List() -> { { name, title } }      Spawn(name)       Replace(ent, item)     BaseName(ent)
+-- Presets(ent, header, row)          Controls(panel, ent, ctrl)              Preview(ent)
+-- folder, hint (string ids), icon    — the folder of the Effects window
+SPeditor.FxKinds = SPeditor.FxKinds or {}
+SPeditor.FxKindOrder = SPeditor.FxKindOrder or {}
+function E.RegisterKind(src, kind)
+	SPeditor.FxKinds[src] = kind
+	if not table.HasValue(SPeditor.FxKindOrder, src) then SPeditor.FxKindOrder[#SPeditor.FxKindOrder + 1] = src end
+end
+function E.Kind(ent)
+	return IsValid(ent) and ent.GetFxSource and SPeditor.FxKinds[ent:GetFxSource()] or nil
+end
+
 -- an effect that plays by itself and cannot be stopped at a moment
-function E.IsLive(ent) return IsValid(ent) and ent:GetFxSource() ~= "pcf" end
+-- the effects of their own kind are neither: they are drawn on their objects)
+function E.IsLive(ent)
+	if not IsValid(ent) or not ent.GetFxSource then return false end
+	local src = ent:GetFxSource()
+	return src ~= "pcf" and not SPeditor.FxKinds[src]
+end
 
 ---------------------------------------------------------------------
 -- Playing
@@ -480,6 +512,8 @@ function E.Update(ent)
 	end
 	local now = RealTime()
 	if st.preview and (now - st.preview > E.PREVIEW_MAX or st.done) then st.preview = nil end
+	-- an effect of its own kind has nothing to play here: its file draws it on its object
+	if SPeditor.FxKinds[ent:GetFxSource()] then return end
 
 	local key = keyOf(ent)
 	local changed = key ~= st.key
@@ -546,6 +580,9 @@ function E.Preview(ent)
 	if ent:GetFxSource() == "pcf" then
 		kill(st)
 		st.preview = RealTime()
+	elseif E.Kind(ent) then
+		local k = E.Kind(ent)
+		if k.Preview then k.Preview(ent) end
 	else
 		E.Fire(ent)
 	end
@@ -587,14 +624,14 @@ function E.Hold(job)
 	if not job.fxHold then
 		local longest = 0
 		for _, ent in ipairs(E.All()) do
-			if ent:GetFxSource() ~= "pcf" and ent.SPFx and not ent:GetNW2Bool("SPeditor_Hidden", false) then
+			if E.IsLive(ent) and ent.SPFx and not ent:GetNW2Bool("SPeditor_Hidden", false) then
 				local T = math.min(E.Time(ent), HOLD_MAX - 2)
 				if T > 0.001 then longest = math.max(longest, T) end
 			end
 		end
 		job.fxHold = { t0 = now, shoot = now + longest }
 		for _, ent in ipairs(E.All()) do
-			if ent:GetFxSource() ~= "pcf" and ent.SPFx then
+			if E.IsLive(ent) and ent.SPFx then
 				local T = math.min(E.Time(ent), HOLD_MAX - 2)
 				if T > 0.001 then ent.SPFx.fireAt = now + longest - T end
 			end
