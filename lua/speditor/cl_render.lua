@@ -1177,7 +1177,15 @@ function R.EngineMode() return cvEngine:GetBool() end
 -- editor's own pass. In the game's own frame the fullbright mode drew the heads of characters
 -- with facial flexes black (Barney) and did not keep the models flat; the own pass does both.
 function R.EngineFor(fullbright) return cvEngine:GetBool() and not fullbright end
-function R.SetEngineMode(on) RunConsoleCommand("gmfm_render_engine", on and "1" or "0") end
+function R.SetEngineMode(on)
+	RunConsoleCommand("gmfm_render_engine", on and "1" or "0")
+	-- progressive passes and the engine frame are two different renderers: turning the
+	-- engine frame on turns the progressive render off, so it can be switched on at once
+	if on then
+		local cvProg = GetConVar("gmfm_render_progressive")
+		if cvProg and cvProg:GetBool() then RunConsoleCommand("gmfm_render_progressive", "0") end
+	end
+end
 
 -- opts = { fullbright, aspect, owner, lens }; owner — who ordered it (so as not to take someone else's
 -- frame); lens — a pass of the depth of field (R.EngineLens below), kept with the shot frame

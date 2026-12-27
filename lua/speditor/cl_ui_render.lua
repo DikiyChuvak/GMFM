@@ -1265,6 +1265,7 @@ function UI.OpenRenderDialog(cam)
 
 	-- Engine frame: shaders of addons and the Workshop (cl_render.lua, cl_shaders.lua)
 	local R = SPeditor.Render
+	local prog, updateProgressive
 	local engBox = vgui.Create("DCheckBoxLabel", body)
 	engBox:Dock(TOP)
 	engBox:DockMargin(8, 10, 8, 0)
@@ -1278,10 +1279,16 @@ function UI.OpenRenderDialog(cam)
 	end
 	-- the mode is also switched from the "Addon shaders" window
 	engBox.Think = function(s)
-		-- the progressive render is the editor's own passes; the engine frame is the one-shot
-		local prog = cvProgressive:GetBool()
-		if prog and R.EngineMode() then R.SetEngineMode(false) end
-		if s:IsEnabled() == prog then s:SetEnabled(not prog) end
+		-- the progressive render is the editor's own passes; the engine frame is the one-shot.
+		-- Engine frame can be chosen at any time: it turns the progressive render off itself
+		if not s:IsEnabled() then s:SetEnabled(true) end
+		if R.EngineMode() then
+			if cvProgressive:GetBool() then RunConsoleCommand("gmfm_render_progressive", "0") end
+			if IsValid(prog) and prog:GetChecked() then
+				prog:SetValue(0)
+				if updateProgressive then updateProgressive(false) end
+			end
+		end
 		if s:GetChecked() ~= R.EngineMode() and RealTime() > (s.SPHold or 0) then s:SetChecked(R.EngineMode()) end
 	end
 
@@ -1343,7 +1350,7 @@ function UI.OpenRenderDialog(cam)
 	-- button refines the still pass by pass, Stop keeps the passes done and Save writes the
 	-- picture at any pass. The size, aspect, camera and format are the ones above.
 	local progRows = {}
-	local prog = vgui.Create("DCheckBoxLabel", stillBottom)
+	prog = vgui.Create("DCheckBoxLabel", stillBottom)
 	prog:Dock(TOP)
 	prog:DockMargin(8, 10, 8, 0)
 	prog:SetText(L("poster_title"))
@@ -1377,11 +1384,10 @@ function UI.OpenRenderDialog(cam)
 	end)
 	progRows[#progRows + 1] = blur
 
-	local function updateProgressive(on)
+	updateProgressive = function(on)
 		if on == nil then on = cvProgressive:GetBool() end
 		for _, p in ipairs(progRows) do p:SetVisible(on) end
 		if on and SPeditor.Render.EngineMode() then SPeditor.Render.SetEngineMode(false) end
-		engBox:SetEnabled(not on)
 	end
 	prog.OnChange = function(_, v)
 		RunConsoleCommand("gmfm_render_progressive", v and "1" or "0")

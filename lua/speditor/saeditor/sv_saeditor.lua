@@ -4685,7 +4685,7 @@ local function smhImport(ply, id, src, entName, ent, opts)
 	-- The body turn is jointTurn * bodyAtImport (a world-space turn, left-multiplied).
 	local baseBody, baseBone, baseParent, baseChild = {}, {}, {}, {}
 	local bvhQ = 0
-	if rag then
+	if rag and bvhTake then
 		for i = 0, ent:GetPhysicsObjectCount() - 1 do
 			local p = ent:GetPhysicsObjectNum(i)
 			if IsValid(p) then baseBody[i] = { p = p:GetPos(), a = p:GetAngles() } end
@@ -4704,20 +4704,18 @@ local function smhImport(ply, id, src, entName, ent, opts)
 		-- turned bind bent the head and eyes: the shortest-arc turn between two bind
 		-- directions does not compose with the bind turn. So work in the canonical bind and
 		-- turn the finished pose back.
-		if rag and bvhTake then
-			local _, rb = S.GetTransform(ent)
-			if rb then bvhQ = math.NormalizeAngle(rb.y - 90) end
-			local rootP = baseBody[0] and baseBody[0].p
-			if math.abs(bvhQ) > 0.001 and rootP then
-				local inv = Matrix(); inv:SetAngles(Angle(0, -bvhQ, 0))
-				for _, set in pairs({ baseBody, baseBone }) do
-					for _, b in pairs(set) do
-						local d = b.p - rootP
-						d:Rotate(Angle(0, -bvhQ, 0))
-						b.p = rootP + d
-						local m = Matrix(); m:SetAngles(b.a)
-						b.a = (inv * m):GetAngles()
-					end
+		local _, rb = S.GetTransform(ent)
+		if rb then bvhQ = math.NormalizeAngle(rb.y - 90) end
+		local rootP = baseBody[0] and baseBody[0].p
+		if math.abs(bvhQ) > 0.001 and rootP then
+			local inv = Matrix(); inv:SetAngles(Angle(0, -bvhQ, 0))
+			for _, set in pairs({ baseBody, baseBone }) do
+				for _, b in pairs(set) do
+					local d = b.p - rootP
+					d:Rotate(Angle(0, -bvhQ, 0))
+					b.p = rootP + d
+					local m = Matrix(); m:SetAngles(b.a)
+					b.a = (inv * m):GetAngles()
 				end
 			end
 		end
@@ -4760,15 +4758,17 @@ local function smhImport(ply, id, src, entName, ent, opts)
 				shiftYaw = math.NormalizeAngle(yawBase - fa.y)
 				-- the root body, not the root bone, keeps the object's own place
 				local off = vector_origin
-				local c0 = baseChild[0]
-				if rag and baseBody[0] and baseBone[0] and c0 and mods.physbones then
-					local f = modAt(mods.physbones, p0)
-					local fc = f and istable(f[c0.i]) and vec(f[c0.i].Pos)
-					if fc then
-						local src = fc - fp
-						src:Rotate(Angle(0, shiftYaw, 0))
-						off = baseBody[0].p - baseBone[0].p
-						off:Rotate(rotFromTo(c0.bindDir, src))
+				if rag and bvhTake then
+					local c0 = baseChild[0]
+					if baseBody[0] and baseBone[0] and c0 and mods.physbones then
+						local f = modAt(mods.physbones, p0)
+						local fc = f and istable(f[c0.i]) and vec(f[c0.i].Pos)
+						if fc then
+							local src = fc - fp
+							src:Rotate(Angle(0, shiftYaw, 0))
+							off = baseBody[0].p - baseBone[0].p
+							off:Rotate(rotFromTo(c0.bindDir, src))
+						end
 					end
 				end
 				shiftPos = rp - (fp + off)
@@ -4803,7 +4803,23 @@ local function smhImport(ply, id, src, entName, ent, opts)
 		end
 		local pb = rag and get("physbones")
 		local pbp, pba = pb and istable(pb[0]) and vec(pb[0].Pos), pb and istable(pb[0]) and ang(pb[0].Ang)
-		if pbp and pba then
+		if pbp and pba and not bvhTake then
+			-- a normal SMH save holds the world places and turns of the physics bodies
+			-- themselves: put them as they are (only moved to the object when needed)
+			local rp, ra = place(pbp, pba)
+			st.pos, st.ang, st.phys = rp, ra, {}
+			for pi = 1, ent:GetPhysicsObjectCount() - 1 do
+				local d = pb[pi]
+				local wp, wa = istable(d) and vec(d.Pos), istable(d) and ang(d.Ang)
+				if wp and wa then
+					local np, na = place(wp, wa)
+					local lp, la = WorldToLocal(np, na, rp, ra)
+					st.phys[pi] = { p = lp, a = la }
+				else
+					st.phys[pi] = base.phys and base.phys[pi]
+				end
+			end
+		elseif pbp and pba then
 			-- the joint places of this frame, moved to the object
 			local desired = {}
 			for pi = 0, ent:GetPhysicsObjectCount() - 1 do

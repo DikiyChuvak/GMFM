@@ -1177,7 +1177,7 @@ SPeditor.AddLanguage({
 		render_preview_wait = "正在渲染预览…",
 		render_quality = "JPEG 质量",
 		render_progressive_passes = "遍数",
-		render_progressive_tip = "实验性功能。“渲染”按钮逐遍细化画面：平滑、景深和柔和阴影共用这些遍数。停止会保留已完成的遍数，保存可在任意一遍写出图片。引擎帧只用于单次渲染；要使用它请关闭渐进式渲染。",
+		render_progressive_tip = "实验性功能。“渲染”按钮逐遍细化画面：平滑、景深和柔和阴影共用这些遍数。停止会保留已完成的遍数，保存可在任意一遍写出图片。引擎帧只用于单次渲染；开启引擎帧会自动关闭渐进式渲染。",
 		render_progressive_steam = "Steam 截图使用单次渲染：渐进式遍数已关闭。选择 PNG 或 JPEG 以使用渐进式渲染。",
 		render_progressive_alpha = "透明背景使用单次渲染：渐进式遍数已关闭。PNG 由 AlphaShot 双图方法生成。",
 		render_alpha_tip = "透明背景（PNG）：地图在一张图中画成黑色，在另一张中画成白色，差值成为 alpha 通道，因此物体保留真实边缘且没有背景。单次渲染（不应用渐进式遍数、景深和引擎帧）。",
