@@ -5,9 +5,10 @@
 -- Halo is off in the nested viewport render (otherwise the frame darkens).
 -- Move has plane handles too (the squares between two axes): they move in two
 -- axes at once, e.g. along a diagonal on the floor.
--- Rotate has, besides the three axis rings, a ring around the line of sight (the outer one) and
--- a trackball (a0.6): drag anywhere inside the rings and the object turns freely in every
--- direction after the mouse, as in SFM and Blender; a click there without a drag still selects.
+-- Rotate has, besides the three axis rings, a ring around the line of sight (the white one),
+-- an orange screen ring and a trackball (a0.6): drag the orange ring or anywhere inside the
+-- rings and the object turns freely in every direction after the mouse, as in SFM and Blender;
+-- a click there without a drag still selects.
 -- IK (I): a hand / foot pulls its limb; moving or turning the body keeps the feet
 -- planted (C.gizmo.ikFeet). Bone locks (C.SetBoneLock): a physical bone of a ragdoll follows
 -- another bone of the same ragdoll during a drag — e.g. the right hand holds on to the left one;
@@ -113,6 +114,7 @@ local function axisMatrix(k, deg)
 end
 
 local VIEW_RING = 1.18      -- radius of the ring around the line of sight, in ring radii
+local SCREEN_RING = 1.38    -- Rotate: the orange screen ring, free turn in every direction
 local BALL_SPEED = 0.5      -- trackball: degrees per pixel of the mouse
 
 local function makeBasis(axis)
@@ -310,6 +312,19 @@ local function hitTest(tgt)
 				end
 				prevx, prevy, prevv = px, py, pvis
 			end
+		end
+		-- index 6: the orange screen ring (as the orange ring of Move, but turns freely on every
+		-- axis at once)
+		local u, v = makeBasis(vang:Forward())
+		local prevx, prevy, prevv = nil, nil, false
+		for s = 0, 40 do
+			local a = (s / 40) * math.pi * 2
+			local px, py, pvis = C.ProjectToViewport(tgt.pos + (u * math.cos(a) + v * math.sin(a)) * (R * SCREEN_RING))
+			if pvis and prevv then
+				local d = segDist(prevx, prevy, px, py, mx, my)
+				if d < HIT_TOL and (not bestD or d < bestD) then best, bestD = 6, d end
+			end
+			prevx, prevy, prevv = px, py, pvis
 		end
 		-- index 4: the trackball, anywhere inside the rings
 		if not best then
@@ -687,7 +702,7 @@ local function startDrag(tgt, hit)
 		d.scrAxis = screenAxisStart(tgt.pos, axis, gizmoSize(tgt.pos))
 		d.t0 = d.scrAxis and 0 or axisParam(ro, rd, tgt.pos, axis)
 		if not d.t0 then return end
-	elseif turnFree and hit.index == 4 then
+	elseif turnFree and (hit.index == 4 or hit.index == 6) then
 		local _, vang = C.GetView()
 		d.ball, d.M = true, Matrix()
 		d.mx, d.my = gui.MousePos()
@@ -1341,7 +1356,10 @@ local function drawGizmo(tgt)
 			ring(axes[i], R, hot and HOVER_COLOR or AXIS_COLORS[i], hot and w * 2 or w)
 		end
 		local fwd = select(2, C.GetView()):Forward()
-		-- the ring around the line of sight, and the outline of the trackball
+		-- the ring around the line of sight, the outline of the trackball, and the orange
+		-- screen ring (free turn on all axes at once)
+		local hotScreen = hv and hv.mode == "rotate" and hv.index == 6
+		ring(fwd, R * SCREEN_RING, hotScreen and HOVER_COLOR or COL_SCREENRING, hotScreen and w * 2 or w)
 		ring(fwd, R * VIEW_RING, (hv and hv.mode == "rotate" and hv.index == 5) and HOVER_COLOR or COL_VIEWRING, w)
 		ring(fwd, R, (hv and hv.mode == "rotate" and hv.index == 4) and HOVER_COLOR or COL_BALL, w * 0.5)
 	end

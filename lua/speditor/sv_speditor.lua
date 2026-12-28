@@ -93,10 +93,21 @@ local function otherValue(kind, v)
 	if kind == "Angle" then return v + Angle(0.001, 0, 0) end
 end
 
+local function sameNW2(a, b)
+	if a == b then return true end
+	-- GetNW2VarTable gives a Float back rounded to float32, while otherValue keeps a Lua
+	-- double: 1 + 0.001 ~= 1.001f, so a plain == never brought a float back (VMFov stayed
+	-- 0.002 and every model of a loaded scene passed for a first-person view model)
+	if isnumber(a) and isnumber(b) then
+		return math.abs(a - b) <= 1e-5 * math.max(1, math.abs(a), math.abs(b))
+	end
+	return false
+end
+
 function S.ResendNW2(ent, delay)
 	if game.SinglePlayer() then return end
 	timer.Simple(delay or 0.1, function()
-		if not IsValid(ent) then return end
+		if not IsValid(ent) or ent.SPeditor_Resend then return end
 		local real = {}
 		for key, t in pairs(ent:GetNW2VarTable() or {}) do
 			local set = istable(t) and NW2_SET[t.type]
@@ -108,13 +119,15 @@ function S.ResendNW2(ent, delay)
 				end
 			end
 		end
+		ent.SPeditor_Resend = true
 		timer.Simple(0.1, function()
 			if not IsValid(ent) then return end
 			for key, r in pairs(real) do
 				-- changed meanwhile by the editor itself: that value stands
 				local now = ent:GetNW2VarTable()[key]
-				if now and now.value == r.other then ent[r.set](ent, key, r.value) end
+				if now and sameNW2(now.value, r.other) then ent[r.set](ent, key, r.value) end
 			end
+			ent.SPeditor_Resend = nil
 		end)
 	end)
 end
